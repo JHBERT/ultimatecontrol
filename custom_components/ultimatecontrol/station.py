@@ -46,6 +46,11 @@ MANIFEST_URL = (
 DOWNLOAD_TIMEOUT = 300
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 
+# The HVSC's root folder is always called C64Music. The bundle keeps its paths
+# relative to it (DEMOS/0-9/x.sid) while the library keeps them relative to DATA
+# (SID/C64Music/DEMOS/0-9/x.sid). Without that conversion no search finds a hit.
+HVSC_ROOT = "C64Music"
+
 # How many neighbours are asked for per hop, and how deep the walk goes.
 HOP_NEIGHBOURS = 12
 MAX_HOPS = 60
@@ -149,6 +154,48 @@ def _relative(path: str) -> str:
     return path.lstrip("/")
 
 
+def bundle_key(path: str) -> str:
+    """The bundle's own form of a library path.
+
+    Everything up to and including the HVSC root folder is dropped, so
+    ``SID/C64Music/DEMOS/0-9/x.sid`` becomes ``DEMOS/0-9/x.sid``. A path
+    without that folder is returned unchanged.
+    """
+    clean = path.replace("\\", "/").lstrip("/")
+    marker = HVSC_ROOT.lower() + "/"
+    low = clean.lower()
+    index = low.find("/" + marker)
+    if index >= 0:
+        return clean[index + 1 + len(marker) :]
+    if low.startswith(marker):
+        return clean[len(marker) :]
+    return clean
+
+
+def hvsc_root(base: Path) -> Path | None:
+    """The C64Music folder inside a library folder, if there is one."""
+    if not base.is_dir():
+        return None
+    for folder in base.rglob("*"):
+        if folder.is_dir() and folder.name.lower() == HVSC_ROOT.lower():
+            return folder
+    return None
+
+
+def library_map(library: Any, source: str = "library") -> dict[str, str]:
+    """Bundle path -> library path, for every SID the library holds.
+
+    Besides the path relative to the HVSC root, the bare file name is offered
+    as well, so a library that keeps its SIDs outside C64Music still matches.
+    """
+    found: dict[str, str] = {}
+    for path in sorted(library_paths(library, source)):
+        found.setdefault(bundle_key(path), path)
+    for path in sorted(library_paths(library, source)):
+        found.setdefault(path.rsplit("/", 1)[-1], path)
+    return found
+
+
 def library_paths(library: Any, source: str = "library") -> set[str]:
     """Every SID path of the library, relative and with forward slashes."""
     base = library.favorites_dir if source == "favorites" else library.library_dir
@@ -177,7 +224,7 @@ def walk(
     allowed = {_relative(path) for path in available}
     if not allowed:
         return []
-    pairs = [(_relative(seed.path), seed.song) for seed in seeds]
+    pairs = [(_relative(bundle_key(seed.path)), seed.song) for seed in seeds]
     seen: set[str] = set()
     result: list[tuple[str, int, float]] = []
     for _ in range(MAX_HOPS):
@@ -255,10 +302,11 @@ def station_items(
     """Build queue items for a station, in the order the walk found them."""
     from .queue_player import QueueItem
 
-    available = library_paths(library, source)
+    mapping = library_map(library, source)
     base = library.favorites_dir if source == "favorites" else library.library_dir
     items: list[Any] = []
-    for path, song, _score in walk(index, seeds, available, limit=limit):
+    for key, song, _score in walk(index, seeds, mapping, limit=limit):
+        path = mapping.get(key, key)
         file = base / path
         if not file.is_file():
             continue

@@ -492,3 +492,67 @@ def test_a_missing_bundle_is_reported_by_the_cache(tmp_path):
 
     with pytest.raises(station.StationError, match="No SIDFlow bundle"):
         asyncio.run(station.StationCache().index(tmp_path))
+
+
+# ----------------------------------------------------------------------
+# the HVSC root folder
+# ----------------------------------------------------------------------
+def test_the_hvsc_root_is_cut_off_a_library_path():
+    assert station.bundle_key("SID/C64Music/DEMOS/0-9/x.sid") == "DEMOS/0-9/x.sid"
+    assert station.bundle_key("/C64Music/MUSICIANS/H/Hubbard_Rob/Commando.sid") == (
+        "MUSICIANS/H/Hubbard_Rob/Commando.sid"
+    )
+    assert station.bundle_key("DEMOS/0-9/x.sid") == "DEMOS/0-9/x.sid"
+
+
+def test_a_path_without_the_root_is_left_alone():
+    assert station.bundle_key("/sids/x.sid") == "sids/x.sid"
+    assert station.bundle_key("x.sid") == "x.sid"
+
+
+def test_the_root_is_found_however_deep_it_sits(tmp_path):
+    root = tmp_path / "SID" / "C64Music"
+    (root / "DEMOS").mkdir(parents=True)
+    assert station.hvsc_root(tmp_path) == root
+    assert station.hvsc_root(tmp_path / "SID") == root
+    assert station.hvsc_root(tmp_path / "nope") is None
+
+
+class _Lib:
+    """A library that only knows its folders."""
+
+    def __init__(self, base):
+        self.library_dir = base / "DATA"
+        self.favorites_dir = base / "favorites"
+
+
+def test_the_library_is_mapped_onto_the_bundles_paths(tmp_path):
+    base = _Lib(tmp_path)
+    tune = base.library_dir / "SID" / "C64Music" / "DEMOS" / "0-9" / "x.sid"
+    tune.parent.mkdir(parents=True)
+    tune.write_bytes(b"PSID")
+    other = base.library_dir / "loose.sid"
+    other.write_bytes(b"PSID")
+    mapping = station.library_map(base)
+    assert mapping["DEMOS/0-9/x.sid"] == "SID/C64Music/DEMOS/0-9/x.sid"
+    assert mapping["loose.sid"] == "loose.sid"
+
+
+def test_a_seed_inside_the_hvsc_root_finds_its_neighbours(tmp_path):
+    base = _Lib(tmp_path)
+    for name in ("seed", "close", "far"):
+        folder = base.library_dir / "SID" / "C64Music" / "A"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.sid").write_bytes(b"PSID")
+    mapping = station.library_map(base)
+    found = station.walk(
+        _index(),
+        [station.StationSeed("SID/C64Music/A/seed.sid", 1)],
+        mapping,
+        limit=3,
+    )
+    assert [mapping[path] for path, _song, _score in found] == [
+        "SID/C64Music/A/seed.sid",
+        "SID/C64Music/A/close.sid",
+        "SID/C64Music/A/far.sid",
+    ]

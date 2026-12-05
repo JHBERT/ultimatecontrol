@@ -1489,7 +1489,7 @@ async def ws_sidflow_similar(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """List the tunes that sound like one SID, without playing anything."""
-    from .station import StationError, StationSeed, library_paths
+    from .station import StationError, StationSeed, bundle_key, library_map
 
     runtime = _runtime(hass, msg["entry_id"])
     library = _library(runtime)
@@ -1498,15 +1498,18 @@ async def ws_sidflow_similar(
     seed = StationSeed(msg["path"].lstrip("/"), msg["song"] or None)
     try:
         index = await cache.index(runtime.media_path)
-        available = await hass.async_add_executor_job(
-            library_paths, library, msg["source"]
+        # Die Bibliothek führt ihre Pfade ab DATA (SID/C64Music/DEMOS/x.sid),
+        # das Bundle ab dem HVSC-Stammordner (DEMOS/x.sid). Ohne Umrechnung
+        # bleibt keine einzige Datei als Kandidat übrig.
+        mapping = await hass.async_add_executor_job(
+            library_map, library, msg["source"]
         )
         found = await hass.async_add_executor_job(
             lambda: index.similar(
-                [(seed.path, seed.song)],
+                [(bundle_key(seed.path), seed.song)],
                 limit=limit,
-                candidates=available,
-                exclude=(seed.path,),
+                candidates=mapping,
+                exclude=(bundle_key(seed.path),),
             )
         )
     except StationError as err:
@@ -1521,7 +1524,12 @@ async def ws_sidflow_similar(
             "seed": {"path": seed.path, "song": seed.song or 0},
             "count": len(found),
             "tracks": [
-                {"path": path, "name": path.rsplit("/", 1)[-1], "song": song, "score": score}
+                {
+                    "path": mapping.get(path, path),
+                    "name": mapping.get(path, path).rsplit("/", 1)[-1],
+                    "song": song,
+                    "score": score,
+                }
                 for path, song, score in found
             ],
         },
