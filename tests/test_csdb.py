@@ -251,7 +251,7 @@ def test_a_failure_says_what_came_back_instead(csdb):
     with pytest.raises(csdb.CsdbError) as err:
         asyncio.run(csdb.async_download_archive(None, links, fetch=fetch))
     message = str(err.value)
-    assert "No download answered with a ZIP archive" in message
+    assert "No download answered with a ZIP archive or a playable file" in message
     assert "a.zip" in message and "b.zip" in message
     assert "HTML instead of a ZIP" in message
 
@@ -298,3 +298,73 @@ def test_characters_a_folder_may_not_carry_are_replaced(csdb):
 def test_the_initial_is_the_first_letter_of_the_group(csdb):
     release = csdb.CsdbRelease(id=3, name="X", type="C64 Demo", groups=["fairlight"])
     assert csdb.release_folder(release).split("/")[2] == "F"
+
+
+def test_a_bare_d64_is_stored_instead_of_unpacked(csdb, tmp_path):
+    kind, names = csdb.store_download(b"D64DATA", "Piece of Cake.d64", tmp_path)
+    assert kind == "file"
+    assert names == ["Piece of Cake.d64"]
+    assert (tmp_path / "Piece of Cake.d64").read_bytes() == b"D64DATA"
+
+
+def test_a_bare_sid_and_prg_are_stored_too(csdb, tmp_path):
+    for name in ("tune.sid", "game.prg", "cart.crt"):
+        kind, names = csdb.store_download(b"x", name, tmp_path)
+        assert kind == "file"
+        assert names == [name]
+
+
+def test_a_zip_is_unpacked_by_store_download(csdb, tmp_path):
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("disk.d64", b"disk")
+        archive.writestr("notes.txt", b"text")
+    kind, names = csdb.store_download(buffer.getvalue(), "release.zip", tmp_path)
+    assert kind == "zip"
+    assert names == ["disk.d64"]
+
+
+def test_something_unplayable_is_refused(csdb, tmp_path):
+    with pytest.raises(csdb.CsdbError, match="neither a ZIP archive"):
+        csdb.store_download(b"%PDF-1.4", "manual.pdf", tmp_path)
+
+
+def test_store_download_keeps_an_existing_file_without_overwrite(csdb, tmp_path):
+    (tmp_path / "a.d64").write_bytes(b"old")
+    csdb.store_download(b"new", "a.d64", tmp_path)
+    assert (tmp_path / "a.d64").read_bytes() == b"old"
+    csdb.store_download(b"new", "a.d64", tmp_path, overwrite=True)
+    assert (tmp_path / "a.d64").read_bytes() == b"new"
+
+
+def test_a_bare_file_is_taken_as_a_download(csdb):
+    import asyncio
+
+    async def fetch(session, url):
+        return b"D64DATA", "application/octet-stream", "Piece of Cake.d64"
+
+    links = [{"url": "https://csdb.dk/getinternalfile.php/1/Piece of Cake.d64", "name": "Piece of Cake.d64"}]
+    link, data = asyncio.run(csdb.async_download_archive(None, links, fetch=fetch))
+    assert link["name"] == "Piece of Cake.d64"
+    assert data == b"D64DATA"
+
+
+def test_the_first_playable_link_wins_over_a_page(csdb):
+    import asyncio
+
+    links = [
+        {"url": "https://a/x", "name": "x.zip"},
+        {"url": "https://b/y", "name": "tune.sid"},
+    ]
+
+    async def fetch(session, url):
+        if "a/" in url:
+            return b"<html>blocked</html>", "text/html", ""
+        return b"PSID", "application/octet-stream", ""
+
+    link, data = asyncio.run(csdb.async_download_archive(None, links, fetch=fetch))
+    assert link["name"] == "tune.sid"
+    assert data == b"PSID"

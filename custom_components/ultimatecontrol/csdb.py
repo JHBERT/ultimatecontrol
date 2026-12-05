@@ -22,6 +22,7 @@ import html as html_module
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
@@ -459,6 +460,37 @@ def unpack_images(data: bytes, target: Any, overwrite: bool = False) -> list[str
 ZIP_MAGIC = b"PK\x03\x04"
 
 
+def playable_suffix(name: str) -> str:
+    """The suffix of a file the C64 can start, or an empty string."""
+    suffix = Path(name).suffix.lower()
+    return suffix if suffix in IMAGE_SUFFIXES else ""
+
+
+def store_download(
+    data: bytes, name: str, target: Any, overwrite: bool = False
+) -> tuple[str, list[str]]:
+    """Put one download into the library: unpack a ZIP, keep a single file.
+
+    CSDb does not only hand out archives. A release may carry a bare ``.d64``,
+    ``.prg`` or ``.sid``, and such a file is written as it came instead of
+    being fed to the unpacker. Returns ``("zip" | "file", names)``.
+    """
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    if looks_like_zip(data):
+        return "zip", unpack_images(data, target, overwrite=overwrite)
+    suffix = playable_suffix(name)
+    if not suffix:
+        raise CsdbError(
+            f"{name} is neither a ZIP archive nor a file the C64 can start "
+            f"({', '.join(sorted(IMAGE_SUFFIXES))})"
+        )
+    out = target / Path(name).name
+    if not out.exists() or overwrite:
+        out.write_bytes(data)
+    return "file", [out.name]
+
+
 def looks_like_zip(data: bytes) -> bool:
     """Whether these bytes are a ZIP archive and not an HTML page."""
     return data[:4] == ZIP_MAGIC
@@ -476,12 +508,15 @@ def _describe(data: bytes, content_type: str = "") -> str:
 async def async_download_archive(
     session: Any, downloads: list[dict[str, Any]], fetch: Any = None
 ) -> tuple[dict[str, Any], bytes]:
-    """Fetch the first download link that really answers with a ZIP archive.
+    """Fetch the first download link that answers with a usable file.
 
     A release often carries several links, and the first one may point at
-    another site that answers with a page instead of the archive (a block, a
+    another site that answers with a page instead of the file (a block, a
     consent screen, a moved file). Each link is tried in turn; the errors of
     all of them are collected, so a failure says what actually came back.
+
+    Not every download is a ZIP archive: CSDb also hands out bare ``.d64``,
+    ``.prg`` and ``.sid`` files, and those are taken as they are.
     """
     fetch = fetch or async_fetch_bytes
     problems: list[str] = []
@@ -491,13 +526,18 @@ async def async_download_archive(
         except CsdbError as err:
             problems.append(f"{link['name']}: {err}")
             continue
+        name = filename or link["name"]
         if looks_like_zip(data):
-            name = filename or link["name"]
             if not name.lower().endswith(".zip"):
                 name = f"{name}.zip"
             return {**link, "name": name}, data
+        if playable_suffix(name):
+            return {**link, "name": Path(name).name}, data
         problems.append(f"{link['name']}: {_describe(data, content_type)}")
-    raise CsdbError("No download answered with a ZIP archive - " + "; ".join(problems))
+    raise CsdbError(
+        "No download answered with a ZIP archive or a playable file - "
+        + "; ".join(problems)
+    )
 
 
 _FILENAME = re.compile(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', re.I)

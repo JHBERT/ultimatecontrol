@@ -4,7 +4,7 @@
  * Die Integration liefert diese Datei unter
  *   /ultimatecontrol_panel/ultimatecontrol-panel.js
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.0
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.1
  *
  * type: custom:ultimatecontrol-panel
  * entry_id: <ID des Geräts>          (Einstellungen → Geräte → Ultimate)
@@ -149,6 +149,8 @@ class UltimateControlPanel extends HTMLElement {
     this._csdb = null;
     this._csdbList = null;
     this._csdbRelease = null;
+    // Typ-Filter der Liste ("" = alle) für das Dropdown.
+    this._csdbType = "";
     this._csdbBusy = false;
     // SIDFlow: ähnliche Tunes und die daraus gebaute Station.
     this._sidflow = null;
@@ -1169,6 +1171,18 @@ class UltimateControlPanel extends HTMLElement {
       root.querySelectorAll("[data-csdb-start]").forEach((el) =>
         el.addEventListener("click", () => this._csdbStart(el.dataset.csdbStart))
       );
+      const typePicker = root.querySelector("#csdbType");
+      if (typePicker)
+        typePicker.addEventListener("change", () => {
+          this._csdbType = typePicker.value;
+          this._render();
+        });
+      const listBox = root.querySelector("#list");
+      if (listBox && this._csdbList && this._csdbList.more)
+        listBox.addEventListener("scroll", () => {
+          const left = listBox.scrollHeight - listBox.scrollTop - listBox.clientHeight;
+          if (left < 48) this._csdbMore();
+        });
       this._restoreScroll(false);
       return;
     }
@@ -1701,16 +1715,40 @@ class UltimateControlPanel extends HTMLElement {
 
   async _csdbOpenList(list) {
     this._csdbBusy = true;
-    this._csdbList = { list, entries: [] };
+    this._csdbType = "";
+    this._csdbList = { list, entries: [], page: 0, more: true };
+    this._render();
+    await this._csdbLoadPage(1);
+  }
+
+  /* Eine Seite holen und an die Liste hängen. Latest Releases geht über
+     Seiten, Top Demos kommt in einem Stück. */
+  async _csdbLoadPage(page) {
+    const list = this._csdbList;
+    if (!list || this._csdbBusy) return;
+    this._csdbBusy = true;
     this._render();
     try {
-      this._csdbList = await this._ws("csdb_list", { list });
+      const result = await this._ws("csdb_list", { list: list.list, page });
+      const known = new Set((list.entries || []).map((entry) => entry.id));
+      const fresh = (result.entries || []).filter((entry) => !known.has(entry.id));
+      list.entries = (list.entries || []).concat(fresh);
+      list.page = page;
+      list.more = !!result.more && fresh.length > 0;
       this._error = null;
     } catch (err) {
       this._error = err.message || String(err);
+      list.more = false;
     }
     this._csdbBusy = false;
     this._render();
+  }
+
+  /* Beim Scrollen ans Ende die nächste Seite holen. */
+  _csdbMore() {
+    const list = this._csdbList;
+    if (!list || !list.more || this._csdbBusy) return;
+    this._csdbLoadPage((list.page || 1) + 1);
   }
 
   /* Zwei Klicks kurz hintereinander: die Antwort des ersten darf die des
@@ -1758,9 +1796,12 @@ class UltimateControlPanel extends HTMLElement {
         download: index,
         overwrite: true,
       });
-      this._flash = result.images.length
-        ? `${result.images.length} Datei(en) aus ${result.archive} nach ${result.folder} entpackt`
-        : `${result.archive} entpackt, aber keine Diskette, kein Programm und kein SID darin`;
+      this._flash =
+        result.kind === "file"
+          ? `${result.archive} nach ${result.folder} geladen`
+          : result.images.length
+            ? `${result.images.length} Datei(en) aus ${result.archive} nach ${result.folder} entpackt`
+            : `${result.archive} entpackt, aber keine Diskette, kein Programm und kein SID darin`;
       this._csdbRelease = { ...this._csdbRelease, images: result.images, folder: result.folder };
     } catch (err) {
       this._error = err.message || String(err);
@@ -1787,20 +1828,60 @@ class UltimateControlPanel extends HTMLElement {
     </div>`;
   }
 
+  /* Alle Typen der geladenen Einträge, alphabetisch. */
+  _csdbTypes() {
+    const list = this._csdbList;
+    const seen = new Set();
+    ((list && list.entries) || []).forEach((entry) => {
+      if (entry.type) seen.add(entry.type);
+    });
+    return [...seen].sort((a, b) => a.localeCompare(b));
+  }
+
   _csdbHtml() {
     const rel = this._csdbRelease;
     if (rel) return this._csdbReleaseHtml(rel);
     if (this._csdbList) {
-      const entries = this._csdbList.entries || [];
+      const all = this._csdbList.entries || [];
+      const filtered = this._csdbType
+        ? all.filter((entry) => entry.type === this._csdbType)
+        : all;
       const title = this._csdbList.list === "top_demos" ? "Top Demos" : "Latest Releases";
-      const rows = entries
+      const rows = filtered
         .map((entry) => this._csdbRow(entry, this._csdbList.list))
         .join("");
+      const types = this._csdbTypes();
+      const picker =
+        this._csdbList.list === "latest" && types.length
+          ? `<div class="csdbHead">
+               <select id="csdbType" title="Nach Typ filtern">
+                 <option value="">Alle Typen (${all.length})</option>
+                 ${types
+                   .map((type) => {
+                     const count = all.filter((entry) => entry.type === type).length;
+                     return `<option value="${this._esc(type)}"${
+                       type === this._csdbType ? " selected" : ""
+                     }>${this._esc(type)} (${count})</option>`;
+                   })
+                   .join("")}
+               </select>
+             </div>`
+          : "";
+      const more =
+        this._csdbList.list === "latest"
+          ? `<div class="more">${
+              this._csdbBusy
+                ? "Lade weitere …"
+                : this._csdbList.more
+                  ? "Weiter scrollen lädt mehr"
+                  : "Ende der Liste"
+            }</div>`
+          : "";
       return this._csdbShell(
         title,
-        `<div class="list" id="list">${
+        `${picker}<div class="list" id="list">${
           rows || `<div class="empty">${this._csdbBusy ? "Lade …" : "Keine Einträge."}</div>`
-        }</div>`
+        }</div>${more}`
       );
     }
     const front = this._csdb || { latest: [], top_demos: [] };
@@ -1834,6 +1915,11 @@ class UltimateControlPanel extends HTMLElement {
                 border:1px solid var(--divider-color,#444); background:transparent;
                 color: var(--primary-text-color,#eee); cursor:pointer; }
         .csdbHead { display:flex; align-items:center; gap:8px; margin:10px 0 2px; }
+        #csdbType { font:inherit; font-size:.8rem; padding:4px 8px; border-radius:10px;
+                    color: var(--primary-text-color,#eee);
+                    background: var(--card-background-color,#222);
+                    border:1px solid var(--divider-color,#444); max-width:100%; }
+        .more { font-size:.72rem; color: var(--secondary-text-color,#888); padding:6px 4px; }
         .csdbTitle { font:inherit; font-size:.85rem; font-weight:600; padding:0;
                      border:0; background:transparent; color: var(--primary-color,#03a9f4);
                      cursor:pointer; }

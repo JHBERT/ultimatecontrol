@@ -191,3 +191,96 @@ def test_the_cache_is_keyed_by_the_release():
         )
         assert connection.result["id"] == release
     assert len(seen) == 2
+
+
+def _latest_page(start: int, count: int = 25) -> str:
+    """A page of ``latestreleases.php`` with the rows the parser expects."""
+    rows = []
+    for index in range(count):
+        release_id = start + index
+        rows.append(
+            f'<tr><td><a href="release/?id={release_id}">Demo {release_id}</a></td>'
+            f'<td><a href="browse.php?type=releases&amp;id=1">C64 Demo</a></td>'
+            f'<td><a href="release/?id={release_id}">27.11.2026</a></td></tr>'
+        )
+    return "<html><body><table>" + "".join(rows) + "</table></body></html>"
+
+
+def test_latest_releases_are_fetched_page_by_page():
+    module = _module()
+    seen = []
+    import ultimatecontrol.csdb as csdb
+
+    async def fetch(session, url):
+        seen.append(url)
+        page = int(re.search(r"[?&]page=(\d+)", url).group(1)) if "page=" in url else 1
+        return _latest_page(266000 - (page - 1) * 25)
+
+    csdb.async_fetch_text = fetch
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_csdb_list(
+            FakeHass(), connection, {"id": 1, "list": "latest", "page": 3, "limit": 0, "refresh": True}
+        )
+    )
+    assert connection.error is None
+    assert connection.result["page"] == 3
+    assert connection.result["more"] is True
+    assert len(connection.result["entries"]) == 25
+    assert "page=3" in seen[0]
+    assert connection.result["entries"][0]["id"] == 266000 - 2 * 25
+
+
+def test_the_first_page_needs_no_page_parameter():
+    module = _module()
+    seen = []
+    import ultimatecontrol.csdb as csdb
+
+    async def fetch(session, url):
+        seen.append(url)
+        return _latest_page(266000)
+
+    csdb.async_fetch_text = fetch
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_csdb_list(
+            FakeHass(), connection, {"id": 1, "list": "latest", "page": 1, "limit": 0, "refresh": True}
+        )
+    )
+    assert connection.result["page"] == 1
+    assert "page=" not in seen[0]
+
+
+def test_a_short_page_means_there_is_no_more():
+    module = _module()
+    import ultimatecontrol.csdb as csdb
+
+    async def fetch(session, url):
+        return _latest_page(200000, count=4)
+
+    csdb.async_fetch_text = fetch
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_csdb_list(
+            FakeHass(), connection, {"id": 1, "list": "latest", "page": 9, "limit": 0, "refresh": True}
+        )
+    )
+    assert connection.result["more"] is False
+    assert len(connection.result["entries"]) == 4
+
+
+def test_the_type_of_a_release_is_parsed_for_the_filter():
+    module = _module()
+    import ultimatecontrol.csdb as csdb
+
+    async def fetch(session, url):
+        return _latest_page(266000)
+
+    csdb.async_fetch_text = fetch
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_csdb_list(
+            FakeHass(), connection, {"id": 1, "list": "latest", "page": 1, "limit": 0, "refresh": True}
+        )
+    )
+    assert connection.result["entries"][0]["type"] == "C64 Demo"

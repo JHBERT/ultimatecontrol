@@ -1233,6 +1233,9 @@ async def ws_csdb_front(
         vol.Optional("entry_id"): str,
         vol.Required("list"): vol.In(("latest", "top_demos")),
         vol.Optional("limit", default=0): int,
+        # Latest Releases geht über Seiten: 1 ist die erste, jede weitere
+        # Seite liefert 25 ältere Releases.
+        vol.Optional("page", default=1): int,
         vol.Optional("refresh", default=False): bool,
     }
 )
@@ -1251,10 +1254,13 @@ async def ws_csdb_list(
     )
 
     cache = _csdb_cache()
-    key = f"list:{msg['list']}"
+    page_number = max(1, int(msg.get("page") or 1))
+    key = f"list:{msg['list']}:{page_number}"
     entries = None if msg["refresh"] else cache.get(key)
     if entries is None:
         url = LATEST_URL if msg["list"] == "latest" else TOP_DEMOS_URL
+        if msg["list"] == "latest" and page_number > 1:
+            url = f"{LATEST_URL}?count=25&page={page_number}"
         try:
             page = await async_fetch_text(async_get_clientsession(hass), url)
         except CsdbError as err:
@@ -1268,7 +1274,10 @@ async def ws_csdb_list(
         msg["id"],
         {
             "list": msg["list"],
+            "page": page_number,
             "total": len(entries),
+            # Eine volle Seite heißt: es gibt wahrscheinlich eine nächste.
+            "more": msg["list"] == "latest" and len(entries) >= 25,
             "entries": [entry.as_dict() for entry in shown],
         },
     )
@@ -1371,17 +1380,20 @@ async def ws_csdb_install(
         return
 
     def _install() -> dict[str, Any]:
-        from .csdb import unpack_images
+        from .csdb import store_download
 
         # csdb/<Typ>/<Anfangsbuchstabe>/<Gruppe>/<Name> [<Jahr>]
         folder = release_folder(release, msg["subfolder"].strip("/") or "csdb")
         target = library.library_dir / folder
         target.mkdir(parents=True, exist_ok=True)
-        (target / link["name"]).write_bytes(data)
-        images = unpack_images(data, target, overwrite=msg["overwrite"])
+        # Ein ZIP wird entpackt, eine einzelne D64/PRG/SID bleibt, wie sie ist.
+        kind, images = store_download(
+            data, link["name"], target, overwrite=msg["overwrite"]
+        )
         return {
             "folder": folder,
             "archive": link["name"],
+            "kind": kind,
             "images": [f"{folder}/{name}" for name in images],
         }
 
