@@ -96,6 +96,22 @@ Dieses Projekt steht auf den Schultern anderer. Danken möchten wir ausdrücklic
 
 Danke.
 
+## 6a. SIDFlow – Ähnlichkeit von Tunes
+
+Die Ähnlichkeitssuche nutzt das von **Christian „Peri Fractic“ Simpson**
+veröffentlichte Projekt **SIDFlow** (<https://github.com/chrisgleissner/sidflow>)
+und die dazu gehörenden Analysedaten
+(<https://github.com/chrisgleissner/sidflow-data>, Release 1.0.0). SIDFlow steht
+unter der MIT-Lizenz; die Daten werden nicht mitgeliefert, sondern von der Karte
+auf Wunsch aus dem veröffentlichten Release geladen und im Ordner
+`config/ultimatecontrol/sidflow/` abgelegt.
+
+Die Integration enthält keinen Code aus SIDFlow. Sie liest nur das
+dokumentierte Binärformat `sidcorr-lite-1` (siehe
+`doc/similarity-export-lite.md` im SIDFlow-Repository) und rechnet daraus die
+gewichtete Cosinus-Ähnlichkeit. Das Lesen und Rechnen ist eigene Entwicklung
+und steht unter derselben Lizenz wie der Rest dieses Projekts.
+
 ## 7. Eigener Code, eigene Fehler
 
 Der Ablauf der Ordner-Warteschlange mit Timer in Home Assistant, die

@@ -4,7 +4,7 @@
  * Die Integration liefert diese Datei unter
  *   /ultimatecontrol_panel/ultimatecontrol-panel.js
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.7.6
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.0
  *
  * type: custom:ultimatecontrol-panel
  * entry_id: <ID des Geräts>          (Einstellungen → Geräte → Ultimate)
@@ -150,6 +150,12 @@ class UltimateControlPanel extends HTMLElement {
     this._csdbList = null;
     this._csdbRelease = null;
     this._csdbBusy = false;
+    // SIDFlow: ähnliche Tunes und die daraus gebaute Station.
+    this._sidflow = null;
+    this._sidflowBusy = false;
+    this._similarView = false;
+    this._similar = null;
+    this._similarBusy = false;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
     }
@@ -211,6 +217,7 @@ class UltimateControlPanel extends HTMLElement {
     this._queueTick();
     await this._playlistsLoad();
     await this._hvscStatus(false);
+    await this._sidflowStatus(false);
   }
 
   /* -------------------------------------------------- Warteschlange */
@@ -310,6 +317,89 @@ class UltimateControlPanel extends HTMLElement {
     } catch (err) {
       this._hvsc = { error: err.message || String(err) };
     }
+    this._render();
+  }
+
+  async _sidflowStatus(refresh) {
+    if (!this._live) return;
+    try {
+      this._sidflow = await this._ws("sidflow_status");
+    } catch (err) {
+      this._sidflow = { installed: false, error: err.message || String(err) };
+    }
+    this._render();
+  }
+
+  async _sidflowDownload() {
+    if (this._sidflowBusy) return;
+    this._sidflowBusy = true;
+    this._flash = null;
+    this._error = null;
+    this._render();
+    try {
+      const result = await this._ws("sidflow_download");
+      this._flash =
+        "SIDFlow-Daten geladen: " +
+        Math.round((result.bytes || 0) / 1024) +
+        " KB";
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    this._sidflowBusy = false;
+    await this._sidflowStatus(false);
+  }
+
+  /* Ähnliche Tunes zu einem SID anzeigen (ohne zu spielen). */
+  async _similarOpen(name) {
+    const key = this._view.path ? this._view.path + "/" + name : name;
+    this._similarBusy = true;
+    this._similar = { seed: key, tracks: [] };
+    this._similarView = true;
+    this._error = null;
+    this._render();
+    try {
+      this._similar = await this._ws("sidflow_similar", {
+        path: key,
+        song: 0,
+        source: this._view.source,
+        limit: 30,
+      });
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    this._similarBusy = false;
+    this._render();
+  }
+
+  /* Aus einem SID eine Station machen: die Warteschlange füllen und starten. */
+  async _stationStart(name, song) {
+    // `name` ist ein Pfad relativ zur Bibliothek, nicht nur ein Dateiname.
+    const key = String(name || "").includes("/")
+      ? String(name)
+      : this._view.path
+        ? this._view.path + "/" + name
+        : name;
+    this._flash = null;
+    this._error = null;
+    try {
+      const state = await this._ws("sidflow_station", {
+        path: key,
+        song: song || 0,
+        source: this._view.source,
+        limit: 50,
+      });
+      this._queue = state;
+      this._flash = "Station gestartet: " + (state.count || 0) + " Tunes";
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    this._render();
+  }
+
+  _similarClose() {
+    this._similarView = false;
+    this._similar = null;
+    this._error = null;
     this._render();
   }
 
@@ -663,6 +753,32 @@ class UltimateControlPanel extends HTMLElement {
   }
 
   /* Zeile am Kartenende: Songlängen-Status und HVSC-Version. */
+  _stationBar() {
+    if (!this._live || !this._sidflow) return "";
+    const st = this._sidflow;
+    const parts = [];
+    if (st.installed) {
+      parts.push(
+        "SIDFlow: <strong>" + (st.tracks || 0) + "</strong> Tunes" +
+          (st.hvsc ? " · " + this._esc(st.hvsc) : "")
+      );
+    } else {
+      parts.push(
+        '<span class="warn">Keine SIDFlow-Daten – „Ähnlich" braucht sie.</span>'
+      );
+    }
+    return `<div class="hvsc">
+      <span class="grow">${parts.join(" · ")}</span>
+      ${
+        st.installed
+          ? ""
+          : `<button class="primary" id="sidflowGet" ${
+              this._sidflowBusy ? "disabled" : ""
+            }>${this._sidflowBusy ? "lädt …" : "SIDFlow-Daten laden"}</button>`
+      }
+    </div>`;
+  }
+
   _hvscBar() {
     if (!this._live || !this._hvsc) return "";
     const st = this._hvsc;
@@ -1013,6 +1129,12 @@ class UltimateControlPanel extends HTMLElement {
             <span class="icon">${open ? "▾" : icon}</span>
             <span class="name">${this._esc(entry.name)}</span>
             ${tunes}${len}
+            ${
+              kind === "sid"
+                ? `<button class="sim" data-sim="${this._esc(entry.name)}"
+                     title="Ähnliche Tunes (SIDFlow)">≈</button>`
+                : ""
+            }
           </div>${tuneRows}`;
       })
       .join("");
@@ -1046,6 +1168,90 @@ class UltimateControlPanel extends HTMLElement {
       );
       root.querySelectorAll("[data-csdb-start]").forEach((el) =>
         el.addEventListener("click", () => this._csdbStart(el.dataset.csdbStart))
+      );
+      this._restoreScroll(false);
+      return;
+    }
+
+    if (this._similarView) {
+      const found = this._similar || {};
+      const tracks = found.tracks || [];
+      const seedPath =
+        found.seed && found.seed.path ? found.seed.path : String(found.seed || "");
+      const seedName = seedPath.split("/").pop();
+      const rows = tracks
+        .map(
+          (track) => `<div class="row file" data-simplay="${this._esc(track.path)}"
+                data-simsong="${track.song || 1}">
+            <span class="icon">♪</span>
+            <span class="name">${this._esc(track.name)}${
+              track.song > 1 ? ` · Tune ${track.song}` : ""
+            }</span>
+            <span class="score">${(track.score || 0).toFixed(3)}</span>
+          </div>`
+        )
+        .join("");
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host { display:block; }
+          ha-card { padding: 12px 14px 14px; }
+          .head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+          .title { font-size:1.05rem; font-weight:600; flex:1; }
+          .list { max-height: 320px; overflow-y:auto; }
+          .row { display:flex; align-items:center; gap:8px; padding:6px 4px; border-radius:6px;
+                 cursor:pointer; font-size:.92rem; }
+          .row:hover { background: rgba(127,127,127,.12); }
+          .row .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+          .score { font-size:.72rem; color: var(--secondary-text-color,#999); }
+          .msg { font-size:.8rem; margin-top:6px; }
+          .msg.err { color: var(--error-color,#f44336); }
+          .msg.ok { color: var(--success-color,#4caf50); }
+          .empty { font-size:.85rem; color: var(--secondary-text-color,#888); padding:10px 4px; }
+          .bar { display:flex; gap:6px; margin-bottom:6px; }
+          .bar button { font:inherit; font-size:.8rem; padding:4px 12px; border-radius:14px;
+                        border:1px solid var(--divider-color,#444); background:transparent;
+                        color: var(--primary-text-color,#eee); cursor:pointer; }
+          .bar button.primary { background: var(--primary-color,#03a9f4);
+                                border-color:transparent; color:#fff; }
+          .bar button:disabled { opacity:.45; cursor:default; }
+          .path { font-size:.78rem; color: var(--secondary-text-color,#999); margin-bottom:6px; }
+        </style>
+        <ha-card>
+          <div class="head">
+            <div class="title">Ähnlich wie ${this._esc(seedName || "…")}</div>
+            <div class="bar">
+              <button id="simBack">‹ Zurück</button>
+            </div>
+          </div>
+          <div class="path">${tracks.length} Tunes aus der Bibliothek · SIDFlow</div>
+          <div class="bar">
+            <button class="primary" id="simStation" ${
+              this._similarBusy || !tracks.length ? "disabled" : ""
+            }>▶ Station starten</button>
+          </div>
+          <div class="list" id="list">
+            ${
+              this._similarBusy
+                ? `<div class="empty">Suche ähnliche Tunes …</div>`
+                : rows || `<div class="empty">Keine ähnlichen Tunes in der Bibliothek.</div>`
+            }
+          </div>
+          ${this._flash ? `<div class="msg ok">${this._esc(this._flash)}</div>` : ""}
+          ${this._error ? `<div class="msg err">${this._esc(this._error)}</div>` : ""}
+        </ha-card>`;
+      const root = this.shadowRoot;
+      const back = root.querySelector("#simBack");
+      if (back) back.addEventListener("click", () => this._similarClose());
+      const station = root.querySelector("#simStation");
+      if (station)
+        station.addEventListener("click", () =>
+          this._stationStart(seedPath, 0)
+        );
+      root.querySelectorAll("[data-simplay]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const path = el.dataset.simplay;
+          this._play(path.split("/").pop(), Number(el.dataset.simsong), "library", path);
+        })
       );
       this._restoreScroll(false);
       return;
@@ -1248,6 +1454,7 @@ class UltimateControlPanel extends HTMLElement {
       : "";
 
     const hvscBar = this._hvscBar();
+    const stationBar = this._stationBar();
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -1328,6 +1535,12 @@ class UltimateControlPanel extends HTMLElement {
                         border:1px solid var(--divider-color,#444); background:transparent;
                         color: var(--primary-text-color,#eee); cursor:pointer; }
         .queue button:disabled { opacity:.35; cursor:default; }
+        .row .sim { font:inherit; font-size:.8rem; padding:0 7px; border-radius:10px;
+                    border:1px solid var(--divider-color,#444); background:transparent;
+                    color: var(--primary-text-color,#eee); cursor:pointer; }
+        .row .sim:hover { border-color: var(--primary-color,#03a9f4); }
+        .similar { font-size:.82rem; }
+        .similar .score { font-size:.72rem; color: var(--secondary-text-color,#999); }
       </style>
       <ha-card>
         <div class="head">
@@ -1365,6 +1578,7 @@ class UltimateControlPanel extends HTMLElement {
         ${this._flash ? `<div class="msg ok">${this._esc(this._flash)}</div>` : ""}
         ${this._error ? `<div class="msg err">${this._esc(this._error)}</div>` : ""}
         ${hvscBar}
+        ${stationBar}
       </ha-card>`;
 
     const root = this.shadowRoot;
@@ -1381,6 +1595,7 @@ class UltimateControlPanel extends HTMLElement {
       const entry = this._entries.find((item) => item.name === name);
       el.addEventListener("click", (event) => {
         if (event.target.closest(".tune")) return;
+        if (event.target.closest(".sim")) return;
         if (this._playing) return;
         this._open(entry);
       });
@@ -1397,6 +1612,15 @@ class UltimateControlPanel extends HTMLElement {
     if (fav) fav.addEventListener("click", () => this._favorite());
     const hvscGet = root.querySelector("#hvscGet");
     if (hvscGet) hvscGet.addEventListener("click", () => this._hvscDownload());
+    const sidflowGet = root.querySelector("#sidflowGet");
+    if (sidflowGet)
+      sidflowGet.addEventListener("click", () => this._sidflowDownload());
+    root.querySelectorAll("[data-sim]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this._similarOpen(el.dataset.sim);
+      })
+    );
     const hvscCheck = root.querySelector("#hvscCheck");
     if (hvscCheck) hvscCheck.addEventListener("click", () => this._hvscStatus(true));
     const unfav = root.querySelector("#unfav");

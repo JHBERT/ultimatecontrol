@@ -277,6 +277,31 @@ the HTML of the pages and a release comes from
 
 ---
 
+## 🎧 Similar tunes with SIDFlow
+
+[SIDFlow](https://github.com/chrisgleissner/sidflow) analyses the whole HVSC and
+publishes the result as a compact bundle
+([`sidflow-data`](https://github.com/chrisgleissner/sidflow-data), release 1.0.0,
+`sidcorr-lite-1`, 8.1 MB, 87 868 tunes, 58 dimensions, weighted cosine,
+"HVSC 85 + Update 85"). The integration reads that bundle itself, without any
+extra dependency, and keeps it in `config/ultimatecontrol/sidflow/`.
+
+Tap **SIDFlow-Daten laden** at the bottom of the card once; after that the card
+shows `SIDFlow: 87868 Tunes`. Then, in the **DATA** tab, the **≈** button on a
+SID opens *Ähnlich wie …*: the tunes that sound like it, with their score
+(1.000 = the same tune). **▶ Station starten** fills the folder queue with the
+50 closest tunes of your own library and starts playing; ⏮ ⏭ ⏸ ⏹ work as
+usual.
+
+The station walks in hops: the seed's neighbours first, then their neighbours,
+never twice, so it drifts away from the starting tune instead of circling it.
+Tunes that are not in the library are skipped.
+
+Websocket commands: `ultimatecontrol/sidflow_status`, `sidflow_download`,
+`sidflow_similar`, `sidflow_station`.
+
+---
+
 ## 🤖 Media browser, actions and automations
 
 *Media → Ultimate C64* shows the folders of the device (`/Usb0`, `/Sd`, ...).

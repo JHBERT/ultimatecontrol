@@ -136,6 +136,10 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_csdb_list)
     websocket_api.async_register_command(hass, ws_csdb_release)
     websocket_api.async_register_command(hass, ws_csdb_install)
+    websocket_api.async_register_command(hass, ws_sidflow_status)
+    websocket_api.async_register_command(hass, ws_sidflow_download)
+    websocket_api.async_register_command(hass, ws_sidflow_similar)
+    websocket_api.async_register_command(hass, ws_sidflow_station)
     hass.http.register_view(UltimateSidView(hass))
 
 
@@ -1394,3 +1398,180 @@ async def ws_csdb_install(
             **result,
         },
     )
+
+
+# ----------------------------------------------------------------------
+# SIDFlow: similar tunes and the station
+# ----------------------------------------------------------------------
+def station_for(runtime: UltimateControlRuntimeData) -> Any:
+    """Return the SIDFlow station cache of a device, creating it on first use."""
+    from .station import StationCache
+
+    if getattr(runtime, "station", None) is None:
+        runtime.station = StationCache()
+    return runtime.station
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sidflow_status",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_sidflow_status(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Report whether the SIDFlow similarity bundle is installed."""
+    runtime = _runtime(hass, msg["entry_id"])
+    cache = station_for(runtime)
+    try:
+        status = await hass.async_add_executor_job(cache.status, runtime.media_path)
+    except Exception as err:  # noqa: BLE001 - a broken bundle is the answer
+        connection.send_error(msg["id"], "sidflow_error", str(err))
+        return
+    connection.send_result(msg["id"], status)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sidflow_download",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_sidflow_download(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Fetch SIDFlow's published similarity bundle into the config folder."""
+    from .station import StationError, download_bundle
+
+    runtime = _runtime(hass, msg["entry_id"])
+    cache = station_for(runtime)
+    try:
+        result = await download_bundle(
+            async_get_clientsession(hass), runtime.media_path
+        )
+    except StationError as err:
+        connection.send_error(msg["id"], "download_failed", str(err))
+        return
+    except Exception as err:  # noqa: BLE001 - a network problem is the answer
+        connection.send_error(msg["id"], "download_failed", str(err))
+        return
+    cache.clear()
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sidflow_similar",
+        vol.Required("entry_id"): str,
+        vol.Required("path"): str,
+        vol.Optional("song", default=0): int,
+        vol.Optional("source", default="library"): vol.In(("library", "favorites")),
+        vol.Optional("limit", default=25): int,
+    }
+)
+@websocket_api.async_response
+async def ws_sidflow_similar(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """List the tunes that sound like one SID, without playing anything."""
+    from .station import StationError, StationSeed, library_paths
+
+    runtime = _runtime(hass, msg["entry_id"])
+    library = _library(runtime)
+    cache = station_for(runtime)
+    limit = max(1, min(int(msg["limit"]), 200))
+    seed = StationSeed(msg["path"].lstrip("/"), msg["song"] or None)
+    try:
+        index = await cache.index(runtime.media_path)
+        available = await hass.async_add_executor_job(
+            library_paths, library, msg["source"]
+        )
+        found = await hass.async_add_executor_job(
+            lambda: index.similar(
+                [(seed.path, seed.song)],
+                limit=limit,
+                candidates=available,
+                exclude=(seed.path,),
+            )
+        )
+    except StationError as err:
+        connection.send_error(msg["id"], "not_installed", str(err))
+        return
+    except Exception as err:  # noqa: BLE001 - a broken bundle is the answer
+        connection.send_error(msg["id"], "sidflow_error", str(err))
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "seed": {"path": seed.path, "song": seed.song or 0},
+            "count": len(found),
+            "tracks": [
+                {"path": path, "name": path.rsplit("/", 1)[-1], "song": song, "score": score}
+                for path, song, score in found
+            ],
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sidflow_station",
+        vol.Required("entry_id"): str,
+        vol.Required("path"): str,
+        vol.Optional("song", default=0): int,
+        vol.Optional("source", default="library"): vol.In(("library", "favorites")),
+        vol.Optional("limit", default=50): int,
+        vol.Optional("play", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_sidflow_station(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Fill the queue with a never-ending station of similar tunes."""
+    from .station import StationError, StationSeed, station_items
+
+    runtime = _runtime(hass, msg["entry_id"])
+    library = _library(runtime)
+    cache = station_for(runtime)
+    limit = max(1, min(int(msg["limit"]), 200))
+    seed = StationSeed(msg["path"].lstrip("/"), msg["song"] or None)
+    try:
+        index = await cache.index(runtime.media_path)
+        items = await hass.async_add_executor_job(
+            station_items,
+            index,
+            library,
+            [seed],
+            limit,
+            msg["source"],
+        )
+    except StationError as err:
+        connection.send_error(msg["id"], "not_installed", str(err))
+        return
+    except Exception as err:  # noqa: BLE001 - a broken bundle is the answer
+        connection.send_error(msg["id"], "sidflow_error", str(err))
+        return
+    if not items:
+        connection.send_error(
+            msg["id"],
+            "empty",
+            "No similar tune is in the library. Import the HVSC folder first.",
+        )
+        return
+    player = queue_for(runtime)
+    player.replace(items, title=f"Ähnlich wie {items[0].name}")
+    if not msg["play"]:
+        notify_queue(runtime)
+        connection.send_result(msg["id"], player.state.as_dict())
+        return
+    try:
+        state = await player.start()
+    except Exception as err:  # noqa: BLE001 - a device error is the answer
+        connection.send_error(msg["id"], "device_error", str(err))
+        return
+    notify_queue(runtime)
+    connection.send_result(msg["id"], state.as_dict())
