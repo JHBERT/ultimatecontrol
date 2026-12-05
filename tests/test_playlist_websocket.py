@@ -365,3 +365,53 @@ def test_an_entry_can_be_removed_and_the_playlist_deleted(tmp_path):
         )
     )
     assert connection.result["deleted"] is True
+
+
+def test_a_playlist_entry_carries_its_playing_time(tmp_path):
+    """The card shows a length per row, so the answer must carry one."""
+    module, runtime, hass = _setup(tmp_path)
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_playlist_add(
+            hass, connection, {"id": 1, "entry_id": "e", "name": "p", "path": "MUSICIANS/H/A.sid"}
+        )
+    )
+    asyncio.run(
+        module.ws_playlist_get(hass, connection, {"id": 2, "entry_id": "e", "name": "p"})
+    )
+    item = connection.result["items"][0]
+    assert item["duration"] == 90.0
+    assert item["songs"] == 2
+
+
+def test_a_sub_tune_without_a_length_says_nothing(tmp_path):
+    """Tune 2 has no entry in the database, so the row shows a dash."""
+    module, runtime, hass = _setup(tmp_path)
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_playlist_add(
+            hass,
+            connection,
+            {"id": 1, "entry_id": "e", "name": "p", "path": "MUSICIANS/H/A.sid", "song": 2},
+        )
+    )
+    asyncio.run(
+        module.ws_playlist_get(hass, connection, {"id": 2, "entry_id": "e", "name": "p"})
+    )
+    assert connection.result["items"][0]["duration"] is None
+
+
+def test_a_missing_tune_does_not_break_the_playlist(tmp_path):
+    """A file that was deleted still shows up, just without a length."""
+    module, runtime, hass = _setup(tmp_path)
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_playlist_add(
+            hass, connection, {"id": 1, "entry_id": "e", "name": "p", "path": "MUSICIANS/H/Weg.sid"}
+        )
+    )
+    asyncio.run(
+        module.ws_playlist_get(hass, connection, {"id": 2, "entry_id": "e", "name": "p"})
+    )
+    assert connection.error is None
+    assert connection.result["items"][0]["duration"] is None

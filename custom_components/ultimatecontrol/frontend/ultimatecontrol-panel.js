@@ -4,7 +4,7 @@
  * Die Integration liefert diese Datei unter
  *   /ultimatecontrol_panel/ultimatecontrol-panel.js
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.3
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.4
  *
  * type: custom:ultimatecontrol-panel
  * entry_id: <ID des Geräts>          (Einstellungen → Geräte → Ultimate)
@@ -1025,6 +1025,16 @@ class UltimateControlPanel extends HTMLElement {
     }
   }
 
+  /* Läuft gerade der Tune dieser Zeile? */
+  _plIsCurrent(item) {
+    const cur = this._current || {};
+    if (!cur.path || !item) return false;
+    return (
+      String(cur.path) === String(item.path) &&
+      (cur.source || "library") === (item.source || "library")
+    );
+  }
+
   async _playlistRemove(index) {
     if (!this._playlist) return;
     try {
@@ -1304,12 +1314,15 @@ class UltimateControlPanel extends HTMLElement {
       const items = list ? list.items || [] : [];
       const rows = items
         .map(
-          (item, index) => `<div class="row file">
-            <span class="icon">♪</span>
+          (item, index) => `<div class="row file"${
+            this._plIsCurrent(item) ? ' data-plcur="1"' : ""
+          }>
+            <span class="icon">${this._plIsCurrent(item) ? "▶" : "♪"}</span>
             <span class="name" data-plplay="${index}" title="Diesen Tune jetzt spielen"
                   style="cursor:pointer">${this._esc(item.name)}${
               item.song > 1 ? ` · Tune ${item.song}` : ""
             }</span>
+            <span class="len">${item.duration ? this._fmtLength(item.duration) : "–"}</span>
             <button class="tune" data-plrm="${index}" title="Aus der Playlist entfernen">✕</button>
           </div>`
         )
@@ -1331,6 +1344,9 @@ class UltimateControlPanel extends HTMLElement {
           .row { display:flex; align-items:center; gap:8px; padding:6px 4px; border-radius:6px;
                  font-size:.92rem; }
           .row .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+          .row .len { font-size:.72rem; color: var(--secondary-text-color,#999);
+                      font-variant-numeric: tabular-nums; }
+          .row[data-plcur] { background: rgba(3,169,244,.14); }
           .row .tune { font:inherit; font-size:.78rem; padding:1px 8px; border-radius:10px;
                        border:1px solid var(--divider-color,#444); background:transparent;
                        color:var(--primary-text-color,#eee); cursor:pointer; }
@@ -1362,11 +1378,23 @@ class UltimateControlPanel extends HTMLElement {
                  <div class="list" id="list">${
                    rows || `<div class="hint">Diese Playlist ist leer.</div>`
                  }</div>
+                 ${this._queueBar()}
                  <div class="actions">
                    <button class="primary" id="plPlay" ${
                      items.length && !this._playlistBusy ? "" : "disabled"
                    }>▶ Playlist abspielen</button>
                    <button id="plShuffle" ${items.length ? "" : "disabled"}>🔀</button>
+                   <button id="plPrev" title="Vorheriger Tune" ${
+                     this._queue && this._queue.index > 0 ? "" : "disabled"
+                   }>⏮</button>
+                   <button id="plNext" title="Nächster Tune" ${
+                     this._queue && this._queue.index + 1 < (this._queue.count || 0)
+                       ? ""
+                       : "disabled"
+                   }>⏭</button>
+                   <button id="plFav" title="Laufenden Tune zu den Favoriten" ${
+                     this._current && this._current.path ? "" : "disabled"
+                   }>★ Favorit</button>
                    <button id="plDelete">Playlist löschen</button>
                  </div>`
               : `<div class="hint">Eine Playlist antippen, um sie zu sehen und abzuspielen.</div>`
@@ -1397,6 +1425,24 @@ class UltimateControlPanel extends HTMLElement {
       if (play) play.addEventListener("click", () => this._playPlaylist(false));
       const shuffle = root.querySelector("#plShuffle");
       if (shuffle) shuffle.addEventListener("click", () => this._playPlaylist(true));
+      // Die Leiste unter der Liste trägt dieselben Kennungen wie im
+      // Bibliotheks-Reiter, also werden sie hier ebenfalls verdrahtet.
+      [
+        ["#qPrev", "previous"],
+        ["#qNext", "next"],
+        ["#qStop", "stop"],
+        ["#qPause", "pause"],
+        ["#qPlay", "resume"],
+      ].forEach(([sel, action]) => {
+        const el = root.querySelector(sel);
+        if (el) el.addEventListener("click", () => this._queueAction(action));
+      });
+      const prev = root.querySelector("#plPrev");
+      if (prev) prev.addEventListener("click", () => this._queueAction("previous"));
+      const next = root.querySelector("#plNext");
+      if (next) next.addEventListener("click", () => this._queueAction("next"));
+      const fav = root.querySelector("#plFav");
+      if (fav) fav.addEventListener("click", () => this._favorite());
       const del = root.querySelector("#plDelete");
       if (del) del.addEventListener("click", () => this._playlistDelete());
       this._restoreScroll(false);

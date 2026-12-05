@@ -1043,7 +1043,39 @@ async def ws_playlist_get(
     if playlist is None:
         connection.send_error(msg["id"], "not_found", f"No playlist called {msg['name']}")
         return
-    connection.send_result(msg["id"], playlist.as_dict())
+    library = _library(runtime)
+    items = await hass.async_add_executor_job(_with_lengths, library, playlist.items)
+    connection.send_result(msg["id"], {**playlist.as_dict(), "items": items})
+
+
+def _with_lengths(library: SidLibrary, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add the playing time of every playlist entry, without changing the file.
+
+    The playlist stores references only, so the length comes from the SID
+    itself: the tune's own entry in the song length database, or the first
+    tune's length when the database knows nothing about that sub-tune.
+    """
+    result: list[dict[str, Any]] = []
+    for item in items:
+        entry = dict(item)
+        entry["duration"] = None
+        try:
+            file = library.find(
+                str(entry.get("source") or "library"), str(entry.get("path") or "")
+            )
+            info = library.inspect(file)
+            song = max(1, int(entry.get("song") or 1))
+            lengths = list(info.lengths or [])
+            entry["songs"] = info.songs
+            entry["duration"] = (
+                lengths[song - 1]
+                if len(lengths) >= song
+                else (info.duration if song == 1 else None)
+            )
+        except Exception:  # noqa: BLE001 - a missing tune simply has no length
+            entry["duration"] = None
+        result.append(entry)
+    return result
 
 
 @websocket_api.websocket_command(
