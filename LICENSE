@@ -1,0 +1,51 @@
+MIT License
+
+Copyright (c) 2026 JHBERT (github.com/JHBERT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Danksagung
+
+Dieser Abschnitt ist kein Teil der Lizenz above, sondern ein Dank an die
+Menschen, ohne die dieses Projekt nicht existieren würde.
+
+Gideon Zweijtzer danken wir für die 1541 Ultimate und die Ultimate 64: Hardware,
+die einen Commodore 64 heute noch benutzbar macht, und eine offene, gut
+dokumentierte REST-Schnittstelle, ohne die diese Integration nicht möglich wäre.
+Dass die Dokumentation so vollständig ist, ist keine Selbstverständlichkeit.
+
+Christian „Peri Fractic“ Simpson danken wir für die Arbeit an und mit dem C64
+und für die Hilfsbereitschaft in der Szene.
+
+Dem Commodore-Team und der ganzen Community danken wir dafür, dass sie diesen
+Computer seit über vierzig Jahren am Leben halten: für Hard- und Software, für
+Wissen, für Geduld mit Fragen und für die Freude an einer Maschine, die eigentlich
+längst fertig war.
+
+Der High Voltage SID Collection (https://hvsc.c64.org) danken wir für die
+Songlängen-Datenbank und die über 61.000 SIDs, die sie zusammengetragen hat. Ohne
+diese Sammlung wüsste niemand, wann ein Tune zu Ende ist.
+
+Dem Team von CSDb (https://csdb.dk) danken wir für das größte Archiv der
+C64-Szene: Releases, Gruppen, Scener und SIDs an einem Ort, durchsuchbar und
+offen zugänglich.
+
+Danke.
