@@ -4,7 +4,7 @@
  * Die Integration liefert diese Datei unter
  *   /ultimatecontrol_panel/ultimatecontrol-panel.js
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.1
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.2
  *
  * type: custom:ultimatecontrol-panel
  * entry_id: <ID des Geräts>          (Einstellungen → Geräte → Ultimate)
@@ -14,6 +14,25 @@
  */
 const DOMAIN = "ultimatecontrol";
 const DEVICE_KEY = "ultimatecontrol_device";
+
+/* Die Release-Typen von CSDb für das Filter-Dropdown. Was in den geladenen
+ * Einträgen zusätzlich vorkommt, ergänzt die Liste. */
+const CSDB_TYPES = [
+  "C64 Demo",
+  "C64 One-File Demo",
+  "C64 Intro",
+  "C64 One-File Intro",
+  "C64 Music",
+  "C64 Graphics",
+  "C64 Tool",
+  "C64 Game",
+  "C64 Crack",
+  "C64 Game Preview",
+  "C64 Misc.",
+  "EasyFlash Release",
+  "Diskmag",
+  "Papermag",
+];
 
 /* ------------------------------------------------------------------
  * Konfigurations-Dialog der Karte
@@ -1176,6 +1195,15 @@ class UltimateControlPanel extends HTMLElement {
         typePicker.addEventListener("change", () => {
           this._csdbType = typePicker.value;
           this._render();
+          const current = this._csdbList;
+          if (
+            this._csdbType &&
+            current &&
+            current.more &&
+            this._csdbMatches().length < 25
+          ) {
+            this._csdbLoadPage((current.page || 1) + 1);
+          }
         });
       const listBox = root.querySelector("#list");
       if (listBox && this._csdbList && this._csdbList.more)
@@ -1714,10 +1742,11 @@ class UltimateControlPanel extends HTMLElement {
   }
 
   async _csdbOpenList(list) {
-    this._csdbBusy = true;
     this._csdbType = "";
     this._csdbList = { list, entries: [], page: 0, more: true };
-    this._render();
+    this._error = null;
+    // _csdbLoadPage setzt _csdbBusy selbst; vorher gesetzt stieg es sofort aus
+    // und die Liste blieb beim Ladehinweis stehen.
     await this._csdbLoadPage(1);
   }
 
@@ -1742,6 +1771,19 @@ class UltimateControlPanel extends HTMLElement {
     }
     this._csdbBusy = false;
     this._render();
+    // Ein Filter, der auf dieser Seite nichts findet, soll trotzdem Treffer
+    // zeigen: weiterblättern, bis genug da sind oder die Liste zu Ende ist.
+    if (this._csdbType && list.more && this._csdbMatches().length < 25) {
+      await this._csdbLoadPage((list.page || 1) + 1);
+    }
+  }
+
+  /* Die Einträge, die zum gewählten Typ passen. */
+  _csdbMatches() {
+    const list = this._csdbList;
+    const all = (list && list.entries) || [];
+    if (!this._csdbType) return all;
+    return all.filter((entry) => entry.type === this._csdbType);
   }
 
   /* Beim Scrollen ans Ende die nächste Seite holen. */
@@ -1828,10 +1870,11 @@ class UltimateControlPanel extends HTMLElement {
     </div>`;
   }
 
-  /* Alle Typen der geladenen Einträge, alphabetisch. */
+  /* Die Typen für das Dropdown: die bekannten von CSDb plus alles, was in
+     den geladenen Einträgen vorkommt. */
   _csdbTypes() {
     const list = this._csdbList;
-    const seen = new Set();
+    const seen = new Set(CSDB_TYPES);
     ((list && list.entries) || []).forEach((entry) => {
       if (entry.type) seen.add(entry.type);
     });
@@ -1843,28 +1886,27 @@ class UltimateControlPanel extends HTMLElement {
     if (rel) return this._csdbReleaseHtml(rel);
     if (this._csdbList) {
       const all = this._csdbList.entries || [];
-      const filtered = this._csdbType
-        ? all.filter((entry) => entry.type === this._csdbType)
-        : all;
+      const filtered = this._csdbMatches();
       const title = this._csdbList.list === "top_demos" ? "Top Demos" : "Latest Releases";
       const rows = filtered
         .map((entry) => this._csdbRow(entry, this._csdbList.list))
         .join("");
       const types = this._csdbTypes();
       const picker =
-        this._csdbList.list === "latest" && types.length
+        this._csdbList.list === "latest"
           ? `<div class="csdbHead">
                <select id="csdbType" title="Nach Typ filtern">
-                 <option value="">Alle Typen (${all.length})</option>
+                 <option value="">Alle Typen</option>
                  ${types
-                   .map((type) => {
-                     const count = all.filter((entry) => entry.type === type).length;
-                     return `<option value="${this._esc(type)}"${
-                       type === this._csdbType ? " selected" : ""
-                     }>${this._esc(type)} (${count})</option>`;
-                   })
+                   .map(
+                     (type) =>
+                       `<option value="${this._esc(type)}"${
+                         type === this._csdbType ? " selected" : ""
+                       }>${this._esc(type)}</option>`
+                   )
                    .join("")}
                </select>
+               <span class="count">${filtered.length} von ${all.length}</span>
              </div>`
           : "";
       const more =
@@ -1920,6 +1962,7 @@ class UltimateControlPanel extends HTMLElement {
                     background: var(--card-background-color,#222);
                     border:1px solid var(--divider-color,#444); max-width:100%; }
         .more { font-size:.72rem; color: var(--secondary-text-color,#888); padding:6px 4px; }
+        .csdbHead .count { font-size:.72rem; color: var(--secondary-text-color,#888); }
         .csdbTitle { font:inherit; font-size:.85rem; font-weight:600; padding:0;
                      border:0; background:transparent; color: var(--primary-color,#03a9f4);
                      cursor:pointer; }
