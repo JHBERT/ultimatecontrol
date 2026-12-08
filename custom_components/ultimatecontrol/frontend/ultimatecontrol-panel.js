@@ -4,16 +4,169 @@
  * Die Integration liefert diese Datei unter
  *   /ultimatecontrol_panel/ultimatecontrol-panel.js
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.8.5
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.0
  *
  * type: custom:ultimatecontrol-panel
  * entry_id: <ID des Geräts>          (Einstellungen → Geräte → Ultimate)
  * title: Ultimate 2 Cartridge        (optional)
  * device_picker: true|false         (optional; Standard: Dropdown, wenn es mehrere Geräte
  *                                   gibt und keine entry_id gesetzt ist)
+ * autostart_method: prg|keyboard|none (optional; wie eine Diskette startet)
+ * retro: true|false                 (optional; Standard true - C64-Design)
+ * scale: 1|1.15|1.3                 (optional; Schriftgroesse, Standard 1)
  */
 const DOMAIN = "ultimatecontrol";
 const DEVICE_KEY = "ultimatecontrol_device";
+
+/* ------------------------------------------------------------------
+ * Retro-Design
+ * ------------------------------------------------------------------
+ * Eine gemeinsame Schicht über allen Ansichten: C64-Blau, Monospace,
+ * groessere Schrift, klare Kanten. Sie steht in jedem <style> am Ende und
+ * ueberschreibt damit die Grundwerte. `scale` in der Konfiguration macht
+ * die Schrift groesser (1 = normal, 1.15 = Tablet, 1.3 = gross).
+ */
+function retroCss(config) {
+  const cfg = config || {};
+  if (cfg.retro === false) return "";
+  const scale = Math.min(1.6, Math.max(0.85, Number(cfg.scale) || 1));
+  const px = (value) => `${(value * scale).toFixed(2)}rem`;
+  return `
+        :host {
+          --uc-bg: #2b2b6b;
+          --uc-bg-deep: #1d1d4d;
+          --uc-line: #6c6cdb;
+          --uc-cyan: #7ce0ff;
+          --uc-yellow: #ffe066;
+          --uc-green: #7ee787;
+          --uc-text: #eef1ff;
+          --uc-dim: #a9b0e0;
+        }
+        ha-card {
+          background: var(--uc-bg);
+          border: 2px solid var(--uc-line);
+          border-radius: 4px;
+          box-shadow: 0 0 0 2px var(--uc-bg-deep), 0 6px 18px rgba(0,0,0,.45);
+          color: var(--uc-text);
+          font-family: "C64 Pro Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+          font-size: ${px(1)};
+          padding: ${px(0.9)} ${px(1)} ${px(1)};
+        }
+        .title, .csdbTitle {
+          font-size: ${px(1.25)};
+          letter-spacing: .14em;
+          text-transform: uppercase;
+          color: var(--uc-yellow);
+          text-shadow: 0 0 6px rgba(255,224,102,.35);
+        }
+        .tabs button, #fav, #unfav, .actions button, .bar button, .plname,
+        .row .tune, .tunes .tune, .row .sim, #device, .csdbHead select {
+          border-radius: 3px;
+          border: 1px solid var(--uc-line);
+          background: var(--uc-bg-deep);
+          color: var(--uc-text);
+          font-family: inherit;
+          font-size: ${px(0.86)};
+          letter-spacing: .06em;
+          text-transform: uppercase;
+        }
+        .tabs button.on, .actions button.primary, .bar button.primary {
+          background: var(--uc-cyan);
+          border-color: var(--uc-cyan);
+          color: #10103a;
+          font-weight: 700;
+        }
+        .tabs button:hover, .actions button:hover, .bar button:hover,
+        .plname:hover, .row .tune:hover, .row .sim:hover {
+          border-color: var(--uc-cyan);
+          color: var(--uc-cyan);
+        }
+        .actions button.primary:hover, .bar button.primary:hover { color: #10103a; }
+        #device {
+          border: 1px solid var(--uc-line);
+          background: var(--uc-bg-deep);
+          color: var(--uc-text);
+          font-size: ${px(0.95)};
+        }
+        .list { max-height: ${(340 * scale).toFixed(0)}px; }
+        .row {
+          font-size: ${px(1)};
+          padding: ${px(0.42)} ${px(0.35)};
+          border-radius: 3px;
+          border-bottom: 1px dotted rgba(108,108,219,.35);
+        }
+        .row:hover { background: rgba(124,224,255,.10); }
+        .row.dir .icon { color: var(--uc-yellow); }
+        .row .name { letter-spacing: .02em; }
+        .badge {
+          background: var(--uc-line);
+          color: #10103a;
+          font-weight: 700;
+          border-radius: 2px;
+          font-size: ${px(0.68)};
+        }
+        .len, .path, .hint, .more, .score, .csdbHead .count, .row .len {
+          color: var(--uc-dim);
+          font-size: ${px(0.78)};
+        }
+        .row.file.current { background: rgba(126,231,135,.16); }
+        .row.file.current .icon { color: var(--uc-green); }
+        .row[data-plcur] { background: rgba(124,224,255,.14); }
+        .tunes .tune.main {
+          border-color: var(--uc-cyan);
+          background: rgba(124,224,255,.30);
+          color: #fff;
+        }
+        .tunes .tune.playing {
+          border-color: var(--uc-green);
+          background: rgba(126,231,135,.34);
+          color: #fff;
+        }
+        .queue, .now {
+          background: var(--uc-bg-deep);
+          border: 1px solid var(--uc-line);
+          border-radius: 3px;
+          font-size: ${px(0.82)};
+        }
+        .queue button, .now button {
+          border-radius: 3px;
+          border: 1px solid var(--uc-line);
+          background: transparent;
+          color: var(--uc-text);
+          font-size: ${px(0.82)};
+        }
+        .msg.ok { color: var(--uc-green); }
+        .msg.err { color: #ff8b8b; }
+        .empty { color: var(--uc-dim); font-size: ${px(0.86)}; }
+        .csdbHead select, .csdbHead .count { font-family: inherit; }
+        /* Smartphone: alles etwas enger, Knoepfe dürfen umbrechen. */
+        @media (max-width: 480px) {
+          ha-card { padding: ${px(0.7)} ${px(0.7)} ${px(0.8)}; }
+          .head { flex-wrap: wrap; }
+          .tabs { flex-wrap: wrap; }
+          .tabs button, #fav, #unfav, .actions button, .bar button {
+            font-size: ${px(0.8)};
+            padding: ${px(0.3)} ${px(0.55)};
+          }
+          .row { font-size: ${px(0.94)}; }
+          .title { font-size: ${px(1.05)}; letter-spacing: .08em; }
+          .list { max-height: ${(280 * scale).toFixed(0)}px; }
+          .queue { flex-wrap: wrap; }
+          .queue .qtext { flex: 1 0 100%; white-space: normal; }
+        }
+        /* Tablet und grosser Bildschirm: mehr Luft und groessere Zeilen. */
+        @media (min-width: 720px) {
+          ha-card { padding: ${px(1.1)} ${px(1.3)} ${px(1.2)}; }
+          .row { padding: ${px(0.55)} ${px(0.45)}; }
+          .list { max-height: ${(420 * scale).toFixed(0)}px; }
+        }
+        @media (min-width: 1100px) {
+          ha-card { font-size: ${px(1.1)}; }
+          .row { font-size: ${px(1.1)}; }
+          .list { max-height: ${(520 * scale).toFixed(0)}px; }
+        }
+      `;
+}
 
 /* Die Release-Typen von CSDb für das Filter-Dropdown. Was in den geladenen
  * Einträgen zusätzlich vorkommt, ergänzt die Liste. */
@@ -110,7 +263,7 @@ class UltimateControlPanelEditor extends HTMLElement {
           color: var(--primary-text-color,#eee);
         }
         .hint { font-size:.78rem; color: var(--secondary-text-color,#888); }
-      </style>
+      ${retroCss(this._config)}</style>
       <div class="form">
         <div>
           <label for="device">Gerät</label>
@@ -1175,7 +1328,7 @@ class UltimateControlPanel extends HTMLElement {
         <style>
           ha-card { padding:14px; font-size:.88rem; color: var(--primary-text-color,#eee); }
           .t { font-weight:600; margin-bottom:6px; }
-        </style>
+        ${retroCss(this._config)}</style>
         <ha-card>
           <div class="t">UltimateControl</div>
           <div>${this._esc(this._resolveError)}</div>
@@ -1267,7 +1420,7 @@ class UltimateControlPanel extends HTMLElement {
                                 border-color:transparent; color:#fff; }
           .bar button:disabled { opacity:.45; cursor:default; }
           .path { font-size:.78rem; color: var(--secondary-text-color,#999); margin-bottom:6px; }
-        </style>
+        ${retroCss(this._config)}</style>
         <ha-card>
           <div class="head">
             <div class="title">Ähnlich wie ${this._esc(seedName || "…")}</div>
@@ -1365,7 +1518,7 @@ class UltimateControlPanel extends HTMLElement {
           .actions button:disabled { opacity:.45; cursor:default; }
           .msg { font-size:.8rem; margin-top:6px; }
           .msg.err { color: var(--error-color,#f44336); }
-        </style>
+        ${retroCss(this._config)}</style>
         <ha-card>
           <div class="head">
             <div class="title">Playlists</div>
@@ -1485,7 +1638,7 @@ class UltimateControlPanel extends HTMLElement {
           .actions button:disabled { opacity:.45; cursor:default; }
           .msg { font-size:.8rem; margin-top:6px; }
           .msg.err { color: var(--error-color,#f44336); }
-        </style>
+        ${retroCss(this._config)}</style>
         <ha-card>
           <div class="head"><div class="title">SIDs importieren</div></div>
           <div class="path">
@@ -1629,7 +1782,7 @@ class UltimateControlPanel extends HTMLElement {
         .row .sim:hover { border-color: var(--primary-color,#03a9f4); }
         .similar { font-size:.82rem; }
         .similar .score { font-size:.72rem; color: var(--secondary-text-color,#999); }
-      </style>
+      ${retroCss(this._config)}</style>
       <ha-card>
         <div class="head">
           ${
@@ -2038,7 +2191,7 @@ class UltimateControlPanel extends HTMLElement {
         .comment { font-size:.78rem; margin-top:6px; padding:6px 8px; border-radius:8px;
                    background:rgba(127,127,127,.1); }
         .comment b { font-weight:600; }
-      </style>
+      ${retroCss(this._config)}</style>
       <ha-card>
         <div class="head">
           <div class="title">${this._esc(title)}</div>
