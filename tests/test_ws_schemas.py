@@ -76,6 +76,13 @@ def test_devices_is_the_only_command_without_entry_id():
     assert "entry_id" in schemas["ws_csdb_install"]
 
 
+def test_the_reset_command_carries_the_entry_id():
+    """The card's reset button sends entry_id like every other command."""
+    schemas = dict(_schemas())
+    assert "ws_machine_reset" in schemas
+    assert "entry_id" in schemas["ws_machine_reset"]
+
+
 def test_no_command_uses_id_as_a_body_key():
     """``id`` belongs to the websocket itself.
 

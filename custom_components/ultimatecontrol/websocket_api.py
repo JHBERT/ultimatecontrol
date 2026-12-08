@@ -121,6 +121,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_host_folders)
     websocket_api.async_register_command(hass, ws_play)
     websocket_api.async_register_command(hass, ws_image_play)
+    websocket_api.async_register_command(hass, ws_machine_reset)
     websocket_api.async_register_command(hass, ws_current)
     websocket_api.async_register_command(hass, ws_hvsc_status)
     websocket_api.async_register_command(hass, ws_hvsc_download_songlengths)
@@ -534,6 +535,31 @@ async def ws_image_play(
             "method": msg.get("autostart_method", "prg") if msg["autostart"] else None,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/machine_reset",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_machine_reset(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Reset the machine, as the reset button on the Ultimate does.
+
+    ``PUT /v1/machine:reset`` restarts the C64 and leaves a mounted disk in the
+    drive, so a demo that lost its way can be started again without uploading
+    anything.
+    """
+    runtime = _runtime(hass, msg["entry_id"])
+    try:
+        await runtime.api.async_reset()
+    except UltimateApiError as err:
+        connection.send_error(msg["id"], "device_error", str(err))
+        return
+    connection.send_result(msg["id"], {"reset": True})
 
 
 @websocket_api.websocket_command(
