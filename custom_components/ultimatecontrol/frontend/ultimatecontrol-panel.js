@@ -4,7 +4,7 @@
  * Die Integration liefert diese Datei unter
  *   /ultimatecontrol_panel/ultimatecontrol-panel.js
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.0
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.1
  *
  * type: custom:ultimatecontrol-panel
  * entry_id: <ID des Geräts>          (Einstellungen → Geräte → Ultimate)
@@ -997,8 +997,9 @@ class UltimateControlPanel extends HTMLElement {
 
   /* -------------------------------------------------- Import */
   /* Diskette/PRG/CRT aus der Bibliothek aufs Gerät bringen und starten. */
-  async _startImage(entry) {
+  async _startImage(entry, method) {
     if (this._playing) return;
+    const how = method || this._config.autostart_method || "prg";
     const key = `${this._view.path}/${entry.name}`;
     this._playing = key;
     this._error = null;
@@ -1007,12 +1008,14 @@ class UltimateControlPanel extends HTMLElement {
       const result = await this._ws("image_play", {
         source: this._view.source,
         path: key,
-        autostart: true,
-        autostart_method: this._config.autostart_method || "prg",
+        autostart: how !== "none",
+        autostart_method: how,
       });
       const disk = entry.kind === "d64" || entry.kind === "d71" || entry.kind === "d81";
       this._flash = result && result.started
-        ? `${entry.name} eingelegt, ${result.started} gestartet`
+        ? how === "keyboard"
+          ? `${entry.name} eingelegt, LOAD"*",8,1 getippt`
+          : `${entry.name} eingelegt, ${result.started} gestartet`
         : disk
           ? `${entry.name} in Laufwerk A eingelegt`
           : `${entry.name} gestartet`;
@@ -1317,6 +1320,13 @@ class UltimateControlPanel extends HTMLElement {
               kind === "sid"
                 ? `<button class="sim" data-sim="${this._esc(entry.name)}"
                      title="Ähnliche Tunes (SIDFlow)">≈</button>`
+                : ""
+            }${
+              kind === "d64" || kind === "d71"
+                ? `<button class="act" data-mount="${this._esc(entry.name)}"
+                     title="Nur einlegen – für Demos mit mehreren Disketten">💾</button>
+                   <button class="act" data-load="${this._esc(entry.name)}"
+                     title='Einlegen und LOAD"*",8,1 tippen'>⌨</button>`
                 : ""
             }
           </div>${tuneRows}`;
@@ -1780,6 +1790,10 @@ class UltimateControlPanel extends HTMLElement {
                     border:1px solid var(--divider-color,#444); background:transparent;
                     color: var(--primary-text-color,#eee); cursor:pointer; }
         .row .sim:hover { border-color: var(--primary-color,#03a9f4); }
+        .row .act { font:inherit; font-size:.8rem; padding:0 6px; border-radius:10px;
+                    border:1px solid var(--divider-color,#444); background:transparent;
+                    color: var(--primary-text-color,#eee); cursor:pointer; }
+        .row .act:hover { border-color: var(--primary-color,#03a9f4); }
         .similar { font-size:.82rem; }
         .similar .score { font-size:.72rem; color: var(--secondary-text-color,#999); }
       ${retroCss(this._config)}</style>
@@ -1837,6 +1851,7 @@ class UltimateControlPanel extends HTMLElement {
       el.addEventListener("click", (event) => {
         if (event.target.closest(".tune")) return;
         if (event.target.closest(".sim")) return;
+        if (event.target.closest(".act")) return;
         if (this._playing) return;
         this._open(entry);
       });
@@ -1856,6 +1871,20 @@ class UltimateControlPanel extends HTMLElement {
     const sidflowGet = root.querySelector("#sidflowGet");
     if (sidflowGet)
       sidflowGet.addEventListener("click", () => this._sidflowDownload());
+    root.querySelectorAll("[data-mount]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const entry = this._entries.find((item) => item.name === el.dataset.mount);
+        if (entry) this._startImage(entry, "none");
+      })
+    );
+    root.querySelectorAll("[data-load]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const entry = this._entries.find((item) => item.name === el.dataset.load);
+        if (entry) this._startImage(entry, "keyboard");
+      })
+    );
     root.querySelectorAll("[data-sim]").forEach((el) =>
       el.addEventListener("click", (event) => {
         event.stopPropagation();
