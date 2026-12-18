@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.4
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.5
 
  *
 
@@ -669,6 +669,9 @@ class UltimateControlPanel extends HTMLElement {
     this._curator = { selection: "", hvsc: "", busy: false, error: null, result: null };
     this._picker = null;
     this._fkeyBusy = null;
+    this._nowName = "";
+    this._nowError = null;
+    this._plBusy = false;
     // SIDFlow: ähnliche Tunes und die daraus gebaute Station.
 
     this._sidflow = null;
@@ -1029,6 +1032,72 @@ class UltimateControlPanel extends HTMLElement {
   }
 
   /* -------------------------------------------------- Einstellungen */
+  /* Die laufende Liste: was „Ordner abspielen" oder eine Station gefüllt hat. */
+  _nowPlaylistHtml() {
+    const q = this._queue || {};
+    const items = q.items || [];
+    if (!items.length) return "";
+    const rows = items
+      .map(
+        (item, index) => `<div class="row file"${
+          index === q.index ? ' data-plcur="1"' : ""
+        }>
+          <span class="icon">${index === q.index ? "▶" : "♪"}</span>
+          <span class="name">${this._esc(item.name)}${
+            item.song > 1 ? ` · Tune ${item.song}` : ""
+          }</span>
+        </div>`
+      )
+      .join("");
+    return `<div class="nowlist">
+      <div class="path"><b>Aktuelle Playlist</b> · ${items.length} Tune(s)${
+        q.title ? ` · ${this._esc(q.title)}` : ""
+      }</div>
+      <div class="list" id="nowList">${rows}</div>
+      <div class="actions">
+        <input id="nowName" placeholder="Name für die Playlist"
+               value="${this._esc(this._nowName || "")}">
+        <button id="nowSave" class="primary" ${this._plBusy ? "disabled" : ""}>${
+          this._plBusy ? "speichert …" : "Als Playlist speichern"
+        }</button>
+      </div>
+      ${this._nowError ? `<div class="msg err">${this._esc(this._nowError)}</div>` : ""}
+    </div>`;
+  }
+
+  async _saveNow() {
+    const q = this._queue || {};
+    const items = q.items || [];
+    if (!items.length || this._plBusy) return;
+    const name = String(this._nowName || "").trim();
+    if (!name) {
+      this._nowError = "Bitte einen Namen eingeben.";
+      this._render();
+      return;
+    }
+    this._plBusy = true;
+    this._nowError = null;
+    this._render();
+    try {
+      await this._ws("playlist_add", {
+        name,
+        items: items.map((item) => ({
+          source: item.source || "library",
+          path: item.path,
+          name: item.name,
+          song: item.song || 1,
+        })),
+      });
+      this._nowName = "";
+      this._flash = `Playlist „${name}" gespeichert`;
+      this._playlists = await this._ws("playlists");
+    } catch (err) {
+      this._nowError = err.message || String(err);
+    }
+    this._plBusy = false;
+    this._render();
+  }
+
   _settingsOpen() {
     this._settingsView = true;
     this._flash = null;
@@ -1179,6 +1248,9 @@ class UltimateControlPanel extends HTMLElement {
               cur.busy ? "prüft …" : "Prüfen"
             }</button>
             <button id="curatorWrite" ${cur.busy ? "disabled" : ""}>Prüfen und CSV schreiben</button>
+            <button id="curatorMerge" class="primary" ${cur.busy ? "disabled" : ""}>${
+              cur.busy ? "läuft …" : "Fehlende übernehmen"
+            }</button>
           </div>
           ${cur.error ? `<div class="msg err">${this._esc(cur.error)}</div>` : ""}
           ${summary}
@@ -1202,7 +1274,7 @@ class UltimateControlPanel extends HTMLElement {
     const rows = (pick.entries || [])
       .map(
         (entry) => `<div class="srow">
-          <span class="grow" data-pickdir="${this._esc(entry.name)}" style="cursor:pointer">
+          <span class="grow" data-pickdir="${this._esc(entry.path)}" style="cursor:pointer">
             📁 ${this._esc(entry.name)}
           </span>
         </div>`
@@ -1240,7 +1312,12 @@ class UltimateControlPanel extends HTMLElement {
     try {
       const result = await this._ws("browse", { source: "library", path: path || "" });
       pick.path = path || "";
-      pick.entries = (result.entries || []).filter((entry) => entry.is_dir);
+      pick.entries = (result.entries || [])
+        .filter((entry) => entry.is_dir)
+        .map((entry) => ({
+          name: entry.name,
+          path: pick.path ? pick.path + "/" + entry.name : entry.name,
+        }));
       pick.parent =
         pick.path.indexOf("/") > 0 ? pick.path.slice(0, pick.path.lastIndexOf("/")) : "";
       pick.error = null;
@@ -1256,6 +1333,33 @@ class UltimateControlPanel extends HTMLElement {
     if (pick.target === "hvsc") this._curator.hvsc = pick.path;
     else this._curator.selection = pick.path;
     this._picker = null;
+    this._render();
+  }
+
+  async _curatorMerge() {
+    const cur = this._curator;
+    if (!cur || cur.busy) return;
+    if (!String(cur.selection || "").trim()) {
+      cur.error = "Bitte einen Ordner für die Auswahl angeben.";
+      this._render();
+      return;
+    }
+    cur.busy = true;
+    cur.error = null;
+    this._render();
+    try {
+      const plan = await this._ws("curator_merge", {
+        selection: String(cur.selection).trim(),
+        hvsc: String(cur.hvsc || "").trim(),
+        target: String(cur.selection).trim(),
+        copy: false,
+      });
+      cur.merge = plan;
+      this._flash = `${(plan.taken || []).length} Tune(s) würden übernommen`;
+    } catch (err) {
+      cur.error = err.message || String(err);
+    }
+    cur.busy = false;
     this._render();
   }
 
@@ -3060,6 +3164,8 @@ class UltimateControlPanel extends HTMLElement {
       if (run) run.addEventListener("click", () => this._curatorScan(false));
       const write = root.querySelector("#curatorWrite");
       if (write) write.addEventListener("click", () => this._curatorScan(true));
+      const mergeBtn = root.querySelector("#curatorMerge");
+      if (mergeBtn) mergeBtn.addEventListener("click", () => this._curatorMerge());
       root.querySelectorAll("[data-pick]").forEach((el) =>
         el.addEventListener("click", () => this._pickerOpen(el.dataset.pick))
       );
@@ -3450,18 +3556,22 @@ class UltimateControlPanel extends HTMLElement {
 
           .msg.err { color: var(--error-color,#f44336); }
 
+        .actions input { font:inherit; font-size:.82rem; padding:5px 10px;
+                         border-radius:14px; border:1px solid var(--divider-color,#444);
+                         background:transparent; color: var(--primary-text-color,#eee); }
+        .nowlist { border:1px solid var(--divider-color,#444); border-radius:10px;
+                   padding:8px; margin-bottom:10px; }
+        .nowlist .list { max-height:200px; }
         ${retroCss(this._config)}</style>
-
         <ha-card>
-
           <div class="head">
-
             <div class="title">Playlists</div>
 
             <button class="tune" id="plBack">Zurück</button>
 
           </div>
 
+          ${this._nowPlaylistHtml()}
           <div>${names || `<div class="hint">Noch keine Playlist. Tune spielen und „＋ Playlist“ drücken.</div>`}</div>
 
           ${
@@ -3534,6 +3644,13 @@ class UltimateControlPanel extends HTMLElement {
 
       });
 
+      const nowName = root.querySelector("#nowName");
+      if (nowName)
+        nowName.addEventListener("input", () => {
+          this._nowName = nowName.value;
+        });
+      const nowSave = root.querySelector("#nowSave");
+      if (nowSave) nowSave.addEventListener("click", () => this._saveNow());
       root.querySelectorAll("[data-plopen]").forEach((el) =>
 
         el.addEventListener("click", () => this._openPlaylist(el.dataset.plopen))
@@ -3802,9 +3919,7 @@ class UltimateControlPanel extends HTMLElement {
 
 
 
-    const hvscBar = this._hvscBar();
-
-    const stationBar = this._stationBar();
+    /* Songlängen und SIDFlow stehen auf der Einstellungsseite, nicht hier. */
 
 
 
@@ -4071,8 +4186,6 @@ class UltimateControlPanel extends HTMLElement {
 
         ${this._error ? `<div class="msg err">${this._esc(this._error)}</div>` : ""}
 
-        ${hvscBar}
-        ${stationBar}
         ${this._footerKeys()}
       </ha-card>`;
 

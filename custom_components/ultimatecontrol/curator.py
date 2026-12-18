@@ -252,6 +252,68 @@ def _entry(
     )
 
 
+def merge(
+    selection: Path,
+    hvsc_root: Path,
+    target: Path | None = None,
+    copy: bool = True,
+    index: dict[str, list[Path]] | None = None,
+) -> dict[str, object]:
+    """Take every tune the selection is missing or has outdated into ``target``.
+
+    This is the other half of the curator: ``scan`` says what differs, ``merge``
+    acts on it. A tune is taken over when HVSC has it by hash (``=×#``) or when
+    the name matches but the payload differs (``!=~``). Files HVSC does not know
+    (``???``) and ambiguous ones (``\×/``) are left alone - they want a human.
+
+    With ``copy`` False nothing is written; the plan is only reported, which is
+    what the card shows before the user commits.
+    """
+    target = target or selection
+    if index is None:
+        index = build_index(hvsc_root)
+    result = scan(selection, hvsc_root, index=index)
+    taken: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    for entry in result.entries:
+        if entry.status in (VERIFIED, UPDATE):
+            taken.append(entry.as_dict())
+        elif entry.status in PROBLEMS:
+            skipped.append(entry.as_dict())
+    # Was die Auswahl gar nicht hat, kommt aus der HVSC dazu: gleicher Name oder
+    # gleicher Hash zaehlt als vorhanden, alles andere wird uebernommen.
+    known_names = {entry.local_name for entry in result.entries}
+    known_hashes = {entry.local_hash for entry in result.entries}
+    for name, paths in sorted(index.items()):
+        if name in known_names:
+            continue
+        for candidate in paths:
+            digest = hash_file(candidate)
+            if digest in known_hashes:
+                continue
+            taken.append(
+                _entry(VERIFIED, candidate, digest, candidate, hvsc_root, digest).as_dict()
+            )
+            break
+    if copy:
+        target.mkdir(parents=True, exist_ok=True)
+        for entry in taken:
+            source = hvsc_root / entry["hvsc_path"]
+            if not source.is_file():
+                continue
+            destination = target / entry["local_name"]
+            if destination.resolve() == source.resolve():
+                continue
+            destination.write_bytes(source.read_bytes())
+    return {
+        "taken": taken,
+        "skipped": skipped,
+        "copied": len(taken) if copy else 0,
+        "target": str(target),
+        "counts": result.counts(),
+    }
+
+
 def write_csv(entries: Iterable[CuratorEntry], target: Path) -> Path:
     """Write the manifest, sorted by local file name as the script does."""
     ordered = sorted(entries, key=lambda entry: entry.local_name.lower())

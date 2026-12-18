@@ -124,6 +124,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_machine_reset)
     websocket_api.async_register_command(hass, ws_curator_scan)
     websocket_api.async_register_command(hass, ws_function_key)
+    websocket_api.async_register_command(hass, ws_curator_merge)
     websocket_api.async_register_command(hass, ws_current)
     websocket_api.async_register_command(hass, ws_hvsc_status)
     websocket_api.async_register_command(hass, ws_hvsc_download_songlengths)
@@ -537,6 +538,59 @@ async def ws_image_play(
             "method": msg.get("autostart_method", "prg") if msg["autostart"] else None,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/curator_merge",
+        vol.Required("entry_id"): str,
+        vol.Optional("selection", default=""): str,
+        vol.Optional("hvsc", default=""): str,
+        vol.Optional("target", default=""): str,
+        vol.Optional("copy", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_curator_merge(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Take the tunes the selection is missing out of the HVSC.
+
+    Without ``copy`` only the plan is reported, so the card can show what would
+    happen before anything is written. ``target`` defaults to the selection.
+    """
+    from . import curator
+
+    runtime = _runtime(hass, msg["entry_id"])
+    library = _library(runtime)
+    root = library.library_dir.resolve()
+    selection = (msg["selection"] or "").strip("/")
+    hvsc = (msg["hvsc"] or "").strip("/") or curator.DEFAULT_HVSC
+    target = (msg["target"] or selection).strip("/")
+    if not selection:
+        connection.send_error(
+            msg["id"], "no_selection", "Kein Ordner für die Auswahl angegeben"
+        )
+        return
+    for name in (selection, hvsc, target):
+        resolved = (root / name).resolve()
+        if resolved != root and root not in resolved.parents:
+            connection.send_error(
+                msg["id"], "outside_library", f"{name} liegt nicht in der Bibliothek"
+            )
+            return
+
+    def _run() -> dict[str, Any]:
+        return curator.merge(
+            root / selection, root / hvsc, root / target, copy=msg["copy"]
+        )
+
+    try:
+        answer = await hass.async_add_executor_job(_run)
+    except curator.CuratorError as err:
+        connection.send_error(msg["id"], "merge_failed", str(err))
+        return
+    connection.send_result(msg["id"], answer)
 
 
 @websocket_api.websocket_command(
