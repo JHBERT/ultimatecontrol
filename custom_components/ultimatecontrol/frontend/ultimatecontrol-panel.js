@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.7
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.8
 
  *
 
@@ -304,12 +304,10 @@ function retroCss(config) {
           .tabs { flex-wrap: wrap; }
 
           .tabs button, #fav, #unfav, .actions button, .bar button {
-
-            font-size: ${px(0.8)};
-
-            padding: ${px(0.3)} ${px(0.55)};
-
+            font-size: ${px(0.9)};
+            padding: ${px(0.4)} ${px(0.6)};
           }
+          .queue button { font-size: ${px(0.95)}; padding: ${px(0.3)} ${px(0.55)}; }
 
           .row { font-size: ${px(0.94)}; }
 
@@ -1070,6 +1068,12 @@ class UltimateControlPanel extends HTMLElement {
       }</div>
       <div class="list" id="nowList">${rows}</div>
       <div class="actions">
+        <button id="nowPrev" title="Vorheriger Tune" ${
+          (q.index || 0) > 0 ? "" : "disabled"
+        }>⏮ Zurück</button>
+        <button id="nowNext" title="Nächster Tune" ${
+          (q.index || 0) + 1 < items.length ? "" : "disabled"
+        }>Weiter ⏭</button>
         <input id="nowName" placeholder="Name für die Playlist"
                value="${this._esc(this._nowName || "")}">
         <button id="nowSave" class="primary" ${this._plBusy ? "disabled" : ""}>${
@@ -3555,7 +3559,7 @@ class UltimateControlPanel extends HTMLElement {
 
           .actions { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
 
-          .actions button { font:inherit; font-size:.85rem; padding:6px 14px; border-radius:16px;
+          .actions button { font:inherit; font-size:.95rem; padding:8px 16px; border-radius:16px;
 
                             border:1px solid var(--divider-color,#444); background:transparent;
 
@@ -3666,6 +3670,10 @@ class UltimateControlPanel extends HTMLElement {
         });
       const nowSave = root.querySelector("#nowSave");
       if (nowSave) nowSave.addEventListener("click", () => this._saveNow());
+      const nowPrev = root.querySelector("#nowPrev");
+      if (nowPrev) nowPrev.addEventListener("click", () => this._queueAction("previous"));
+      const nowNext = root.querySelector("#nowNext");
+      if (nowNext) nowNext.addEventListener("click", () => this._queueAction("next"));
       root.querySelectorAll("[data-plopen]").forEach((el) =>
 
         el.addEventListener("click", () => this._openPlaylist(el.dataset.plopen))
@@ -3806,7 +3814,7 @@ class UltimateControlPanel extends HTMLElement {
 
           .actions { display:flex; gap:8px; margin-top:10px; }
 
-          .actions button { font:inherit; font-size:.85rem; padding:6px 14px; border-radius:16px;
+          .actions button { font:inherit; font-size:.95rem; padding:8px 16px; border-radius:16px;
 
                             border:1px solid var(--divider-color,#444); background:transparent;
 
@@ -4089,7 +4097,8 @@ class UltimateControlPanel extends HTMLElement {
 
         .queue .qbtns { display:flex; gap:4px; }
 
-        .queue button { font:inherit; font-size:.8rem; padding:2px 8px; border-radius:12px;
+        .queue button { font:inherit; font-size:.98rem; padding:5px 12px; min-width:2.3em;
+                        border-radius:12px;
 
                         border:1px solid var(--divider-color,#444); background:transparent;
 
