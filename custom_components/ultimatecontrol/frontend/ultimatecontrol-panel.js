@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.5
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.6
 
  *
 
@@ -430,25 +430,39 @@ class UltimateControlPanelEditor extends HTMLElement {
 
 
   async _loadDevices() {
-
     try {
-
       this._devices = await this._hass.connection.sendMessagePromise({
-
         type: `${DOMAIN}/devices`,
-
       });
-
     } catch (err) {
-
       this._devices = [];
-
       this._deviceError = err.message || String(err);
-
     }
-
+    /* Ein umbenanntes Gerät kommt als Ereignis, nicht als Zustand: ohne dieses
+       Abo bliebe der alte Name im Dropdown stehen. */
+    if (!this._devSub) {
+      try {
+        this._devSub = await this._hass.connection.subscribeEvents(
+          () => this._loadDevices(),
+          "device_registry_updated"
+        );
+      } catch (err) {
+        this._devSub = null;
+      }
+    }
     this._render();
+  }
 
+  disconnectedCallback() {
+    if (super.disconnectedCallback) super.disconnectedCallback();
+    if (this._devSub) {
+      try {
+        this._devSub();
+      } catch (err) {
+        /* egal */
+      }
+      this._devSub = null;
+    }
   }
 
 
@@ -497,7 +511,7 @@ class UltimateControlPanelEditor extends HTMLElement {
 
       .map((device) => {
 
-        const label = `${device.title || device.entry_id}${
+        const label = `${device.name || device.title || device.entry_id}${
 
           device.host ? ` (${device.host})` : ""
 
@@ -669,6 +683,7 @@ class UltimateControlPanel extends HTMLElement {
     this._curator = { selection: "", hvsc: "", busy: false, error: null, result: null };
     this._picker = null;
     this._fkeyBusy = null;
+    this._devSub = null;
     this._nowName = "";
     this._nowError = null;
     this._plBusy = false;
@@ -1737,7 +1752,7 @@ class UltimateControlPanel extends HTMLElement {
 
             d.entry_id === this._entryId ? "selected" : ""
 
-          }>${this._esc(d.title || d.entry_id)}</option>`
+          }>${this._esc(d.name || d.title || d.entry_id)}</option>`
 
       )
 

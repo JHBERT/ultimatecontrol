@@ -79,6 +79,29 @@ def _library(runtime: UltimateControlRuntimeData) -> SidLibrary:
     return library
 
 
+def _device_registry(hass: HomeAssistant) -> Any:
+    """Return the device registry, or None when it cannot be reached."""
+    try:
+        from homeassistant.helpers import device_registry as dr
+
+        return dr.async_get(hass)
+    except Exception:  # pragma: no cover - only outside a real Home Assistant
+        return None
+
+
+def _device_name(registry: Any, entry_id: str) -> str:
+    """Return the name the user gave the device, empty when there is none."""
+    if registry is None:
+        return ""
+    try:
+        device = registry.async_get_device(identifiers={(DOMAIN, entry_id)})
+    except Exception:  # pragma: no cover - defensive
+        return ""
+    if device is None:
+        return ""
+    return device.name_by_user or device.name or ""
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/devices"})
 @websocket_api.async_response
 async def ws_devices(
@@ -90,6 +113,7 @@ async def ws_devices(
     keeps working after the entry was re-added (a new id) or when the unique id
     of the device was used instead.
     """
+    registry = _device_registry(hass)
     devices = []
     for entry in hass.config_entries.async_entries(DOMAIN):
         runtime = entry.runtime_data
@@ -97,6 +121,9 @@ async def ws_devices(
             {
                 "entry_id": entry.entry_id,
                 "title": entry.title,
+                # Der Name im Geräteregister ist der, den der Benutzer in
+                # "Geräte & Dienste" umbenennt; entry.title bleibt stehen.
+                "name": _device_name(registry, entry.entry_id),
                 "host": entry.data.get(CONF_HOST),
                 "unique_id": entry.unique_id,
                 "info": (runtime.info if runtime is not None else {}) or {},
