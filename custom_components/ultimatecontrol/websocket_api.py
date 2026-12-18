@@ -123,6 +123,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_image_play)
     websocket_api.async_register_command(hass, ws_machine_reset)
     websocket_api.async_register_command(hass, ws_curator_scan)
+    websocket_api.async_register_command(hass, ws_function_key)
     websocket_api.async_register_command(hass, ws_current)
     websocket_api.async_register_command(hass, ws_hvsc_status)
     websocket_api.async_register_command(hass, ws_hvsc_download_songlengths)
@@ -536,6 +537,40 @@ async def ws_image_play(
             "method": msg.get("autostart_method", "prg") if msg["autostart"] else None,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/function_key",
+        vol.Required("entry_id"): str,
+        vol.Required("key"): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+    }
+)
+@websocket_api.async_response
+async def ws_function_key(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Press F1..F8 on the C64 through the KERNAL keyboard buffer.
+
+    One byte into ``$0277`` and a length of one into ``$00C6`` is the same as
+    hitting the key: the KERNAL picks it up at the next scan. ``machine:input``
+    would be the direct way, but a 1541 Ultimate II+ answers it with 501.
+    """
+    from .keyboard import KEYBOARD_BUFFER, KEYBOARD_LENGTH, KeyboardError, function_key
+
+    runtime = _runtime(hass, msg["entry_id"])
+    try:
+        code = function_key(msg["key"])
+    except KeyboardError as err:
+        connection.send_error(msg["id"], "invalid_key", str(err))
+        return
+    try:
+        await runtime.api.async_writemem(KEYBOARD_BUFFER, code)
+        await runtime.api.async_writemem(KEYBOARD_LENGTH, b"\x01")
+    except UltimateApiError as err:
+        connection.send_error(msg["id"], "device_error", str(err))
+        return
+    connection.send_result(msg["id"], {"key": msg["key"], "code": code[0]})
 
 
 @websocket_api.websocket_command(

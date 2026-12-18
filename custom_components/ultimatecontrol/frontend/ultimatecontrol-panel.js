@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.3
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.4
 
  *
 
@@ -212,13 +212,26 @@ function retroCss(config) {
 
         }
 
-        .len, .path, .hint, .more, .score, .csdbHead .count, .row .len {
-
+        .len, .hint, .more, .score, .csdbHead .count, .row .len {
           color: var(--uc-dim);
-
           font-size: ${px(0.78)};
-
         }
+        /* Der Ordnerpfad und der Hoch-Knopf waren auf jeder Größe zu klein. */
+        .path { color: var(--uc-dim); font-size: ${px(1)}; }
+        .path .crumb { font-size: ${px(1)}; letter-spacing: .02em; }
+        .path .up {
+          font: inherit; font-size: ${px(1.15)}; line-height: 1;
+          min-width: 2.4em; min-height: 2.2em; padding: 2px 8px; margin-right: 6px;
+          border-radius: 3px; border: 1px solid var(--uc-line);
+          background: transparent; color: var(--uc-cyan); cursor: pointer;
+        }
+        .path .up:hover { border-color: var(--uc-cyan); background: rgba(124,224,255,.18); }
+        .fkeys button {
+          font-size: ${px(0.95)}; min-width: 3em; min-height: 2.2em;
+          border-radius: 3px; border: 1px solid var(--uc-line);
+          background: transparent; color: var(--uc-text);
+        }
+        .fkeys button:hover { border-color: var(--uc-cyan); color: var(--uc-cyan); }
 
         .row.file.current { background: rgba(126,231,135,.16); }
 
@@ -303,7 +316,9 @@ function retroCss(config) {
           .title { font-size: ${px(1.05)}; letter-spacing: .08em; }
 
           .list { max-height: ${(280 * scale).toFixed(0)}px; }
-
+          .path { font-size: ${px(1.05)}; }
+          .path .up { min-width: 2.6em; min-height: 2.4em; }
+          .fkeys button { flex: 1 0 20%; }
           .queue { flex-wrap: wrap; }
 
           .queue .qtext { flex: 1 0 100%; white-space: normal; }
@@ -652,6 +667,8 @@ class UltimateControlPanel extends HTMLElement {
     // Einstellungen: Songlängen, SIDFlow und der Curator-Lauf.
     this._settingsView = false;
     this._curator = { selection: "", hvsc: "", busy: false, error: null, result: null };
+    this._picker = null;
+    this._fkeyBusy = null;
     // SIDFlow: ähnliche Tunes und die daraus gebaute Station.
 
     this._sidflow = null;
@@ -972,6 +989,45 @@ class UltimateControlPanel extends HTMLElement {
 
   /* Songlängen und HVSC-Version holen; refresh=true fragt den Mirror. */
 
+  /* -------------------------------------------------- Funktionstasten */
+  _footerKeys() {
+    const keys = [1, 2, 3, 4, 5, 6, 7, 8];
+    return `<div class="fkeys">
+      ${keys
+        .map(
+          (n) => `<button data-fkey="${n}" title="F${n} auf dem C64 drücken"
+                    ${this._fkeyBusy ? "disabled" : ""}>F${n}</button>`
+        )
+        .join("")}
+    </div>`;
+  }
+
+  async _functionKey(number) {
+    if (this._fkeyBusy) return;
+    this._fkeyBusy = number;
+    this._error = null;
+    this._markFooter();
+    try {
+      await this._ws("function_key", { key: number });
+      this._flash = `F${number} gedrückt`;
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    this._fkeyBusy = null;
+    this._markFooter();
+  }
+
+  /* Nur die Knöpfe sperren, nicht die Karte neu bauen. */
+  _markFooter() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    root.querySelectorAll("[data-fkey]").forEach((el) => {
+      el.disabled = !!this._fkeyBusy;
+    });
+    const ok = root.querySelector(".msg.ok");
+    if (ok && this._flash) ok.textContent = this._flash;
+  }
+
   /* -------------------------------------------------- Einstellungen */
   _settingsOpen() {
     this._settingsView = true;
@@ -1057,6 +1113,13 @@ class UltimateControlPanel extends HTMLElement {
         .srow .code { font-family:monospace; min-width:3.2em; }
         .srow .grow { flex:1; }
         .hint { color: var(--secondary-text-color,#999); font-size:.75rem; }
+        .pick { display:flex; gap:6px; align-items:center; }
+        .pick input { flex:1; }
+        .pick button { font:inherit; font-size:.85rem; padding:4px 8px; border-radius:8px;
+                       border:1px solid var(--divider-color,#444); background:transparent;
+                       color: var(--primary-text-color,#eee); cursor:pointer; }
+        .picker { border:1px solid var(--primary-color,#03a9f4); border-radius:10px;
+                  padding:8px; margin-top:8px; max-height:260px; overflow:auto; }
         .warn { color:#ffb86b; }
       ${retroCss(this._config)}</style>
       <ha-card>
@@ -1101,10 +1164,16 @@ class UltimateControlPanel extends HTMLElement {
           <h3>Curator – Auswahl gegen HVSC prüfen</h3>
           <div class="line">Vergleicht einen eigenen SID-Ordner mit der HVSC, wie
             <code>curator.zsh</code>. Beide Pfade liegen unter <code>DATA</code>.</div>
-          <input id="curatorSelection" placeholder="Auswahl, z. B. SID/6581/phat"
-                 value="${this._esc(cur.selection || "")}">
-          <input id="curatorHvsc" placeholder="HVSC, z. B. SID/C64Music"
-                 value="${this._esc(cur.hvsc || "")}">
+          <div class="pick">
+            <input id="curatorSelection" placeholder="Auswahl, z. B. SID/6581/phat"
+                   value="${this._esc(cur.selection || "")}">
+            <button data-pick="selection" title="Ordner für die Auswahl wählen">📁</button>
+          </div>
+          <div class="pick">
+            <input id="curatorHvsc" placeholder="HVSC, z. B. SID/C64Music"
+                   value="${this._esc(cur.hvsc || "")}">
+            <button data-pick="hvsc" title="HVSC-Ordner wählen">📁</button>
+          </div>
           <div class="acts">
             <button id="curatorRun" class="primary" ${cur.busy ? "disabled" : ""}>${
               cur.busy ? "prüft …" : "Prüfen"
@@ -1123,7 +1192,71 @@ class UltimateControlPanel extends HTMLElement {
           }
           ${problemRows}
         </div>
+        ${this._pickerHtml()}
       </ha-card>`;
+  }
+
+  _pickerHtml() {
+    const pick = this._picker;
+    if (!pick) return "";
+    const rows = (pick.entries || [])
+      .map(
+        (entry) => `<div class="srow">
+          <span class="grow" data-pickdir="${this._esc(entry.name)}" style="cursor:pointer">
+            📁 ${this._esc(entry.name)}
+          </span>
+        </div>`
+      )
+      .join("");
+    return `<div class="picker">
+      <div class="srow"><b class="grow">${
+        pick.target === "hvsc" ? "HVSC-Ordner" : "Ordner der Auswahl"
+      }</b>
+        <button id="pickerCancel">Abbrechen</button></div>
+      <div class="srow">
+        <span class="grow" data-pickup="${this._esc(pick.parent || "")}"
+              style="cursor:pointer">↰ ${this._esc(pick.path || "DATA")}</span>
+        <button id="pickerTake" class="primary">Diesen Ordner</button>
+      </div>
+      ${rows || `<div class="hint">Keine Unterordner.</div>`}
+      ${pick.error ? `<div class="msg err">${this._esc(pick.error)}</div>` : ""}
+    </div>`;
+  }
+
+  async _pickerOpen(target) {
+    this._picker = { target, path: "", parent: null, entries: [], error: null };
+    this._render();
+    await this._pickerGo("");
+  }
+
+  _pickerClose() {
+    this._picker = null;
+    this._render();
+  }
+
+  async _pickerGo(path) {
+    const pick = this._picker;
+    if (!pick) return;
+    try {
+      const result = await this._ws("browse", { source: "library", path: path || "" });
+      pick.path = path || "";
+      pick.entries = (result.entries || []).filter((entry) => entry.is_dir);
+      pick.parent =
+        pick.path.indexOf("/") > 0 ? pick.path.slice(0, pick.path.lastIndexOf("/")) : "";
+      pick.error = null;
+    } catch (err) {
+      pick.error = err.message || String(err);
+    }
+    this._render();
+  }
+
+  _pickerTake() {
+    const pick = this._picker;
+    if (!pick) return;
+    if (pick.target === "hvsc") this._curator.hvsc = pick.path;
+    else this._curator.selection = pick.path;
+    this._picker = null;
+    this._render();
   }
 
   async _curatorScan(write) {
@@ -2927,6 +3060,19 @@ class UltimateControlPanel extends HTMLElement {
       if (run) run.addEventListener("click", () => this._curatorScan(false));
       const write = root.querySelector("#curatorWrite");
       if (write) write.addEventListener("click", () => this._curatorScan(true));
+      root.querySelectorAll("[data-pick]").forEach((el) =>
+        el.addEventListener("click", () => this._pickerOpen(el.dataset.pick))
+      );
+      root.querySelectorAll("[data-pickdir]").forEach((el) =>
+        el.addEventListener("click", () => this._pickerGo(el.dataset.pickdir))
+      );
+      root.querySelectorAll("[data-pickup]").forEach((el) =>
+        el.addEventListener("click", () => this._pickerGo(el.dataset.pickup))
+      );
+      const take = root.querySelector("#pickerTake");
+      if (take) take.addEventListener("click", () => this._pickerTake());
+      const cancel = root.querySelector("#pickerCancel");
+      if (cancel) cancel.addEventListener("click", () => this._pickerClose());
       const sel = root.querySelector("#curatorSelection");
       if (sel)
         sel.addEventListener("input", () => {
@@ -3835,6 +3981,13 @@ class UltimateControlPanel extends HTMLElement {
                     color: var(--primary-text-color,#eee); cursor:pointer; }
 
         .row .act:hover { border-color: var(--primary-color,#03a9f4); }
+        .fkeys { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+        .fkeys button { font:inherit; font-size:.85rem; min-width:2.6em; padding:5px 0;
+                        border-radius:8px; border:1px solid var(--divider-color,#444);
+                        background:transparent; color: var(--primary-text-color,#eee);
+                        cursor:pointer; }
+        .fkeys button:hover { border-color: var(--primary-color,#03a9f4); }
+        .fkeys button:disabled { opacity:.4; cursor:default; }
 
         .similar { font-size:.82rem; }
 
@@ -3884,7 +4037,7 @@ class UltimateControlPanel extends HTMLElement {
 
         <div class="path">
 
-          ${view.path ? `<button class="up">↰</button>` : ""}<span>${this._esc(crumb)}</span>
+          ${view.path ? `<button class="up" title="Eine Ordnerebene höher">↰</button>` : ""}<span class="crumb">${this._esc(crumb)}</span>
 
         </div>
 
@@ -3919,9 +4072,8 @@ class UltimateControlPanel extends HTMLElement {
         ${this._error ? `<div class="msg err">${this._esc(this._error)}</div>` : ""}
 
         ${hvscBar}
-
         ${stationBar}
-
+        ${this._footerKeys()}
       </ha-card>`;
 
 
@@ -4068,6 +4220,9 @@ class UltimateControlPanel extends HTMLElement {
 
       });
 
+    root.querySelectorAll("[data-fkey]").forEach((el) =>
+      el.addEventListener("click", () => this._functionKey(Number(el.dataset.fkey)))
+    );
     const setTab = root.querySelector("[data-settings]");
     if (setTab) setTab.addEventListener("click", () => this._settingsOpen());
     const imp = root.querySelector("[data-import]");

@@ -57,6 +57,28 @@ _PETSCII = {
 }
 
 
+# The function keys, as the KERNAL reports them in the keyboard buffer.
+FUNCTION_KEYS = {
+    1: 0x85,
+    2: 0x89,
+    3: 0x86,
+    4: 0x8A,
+    5: 0x87,
+    6: 0x8B,
+    7: 0x88,
+    8: 0x8C,
+}
+"""F1..F8 as single PETSCII codes - one byte, no RETURN."""
+
+
+def function_key(number: int) -> bytes:
+    """The byte that presses F1..F8, as if the key were hit."""
+    code = FUNCTION_KEYS.get(int(number))
+    if code is None:
+        raise KeyboardError(f"Keine Funktionstaste F{number} - erlaubt sind F1 bis F8")
+    return bytes([code])
+
+
 class KeyboardError(Exception):
     """The text cannot be typed into the buffer."""
 

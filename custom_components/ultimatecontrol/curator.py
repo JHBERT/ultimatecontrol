@@ -1,8 +1,8 @@
 """Compare a curated SID selection against the High Voltage SID Collection.
 
-This is a port of ``curator.zsh`` (v11.1, "map dat sid") by Christian
-"Peri Fractic" Simpson, rewritten for Home Assistant so the check runs on the
-machine that holds the library instead of in a shell.
+This is a port of ``curator.zsh`` (v11.1, "map dat sid") by Rayden,
+rewritten for Home Assistant so the check runs on the machine that holds the
+library instead of in a shell.
 
 The hash is taken over the file from byte 125 on: the first 124 bytes are the
 PSID/RSID header, which carries the metadata and differs between otherwise
