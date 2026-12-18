@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.2
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.3
 
  *
 
@@ -649,7 +649,9 @@ class UltimateControlPanel extends HTMLElement {
     this._csdbType = "";
 
     this._csdbBusy = false;
-
+    // Einstellungen: Songlängen, SIDFlow und der Curator-Lauf.
+    this._settingsView = false;
+    this._curator = { selection: "", hvsc: "", busy: false, error: null, result: null };
     // SIDFlow: ähnliche Tunes und die daraus gebaute Station.
 
     this._sidflow = null;
@@ -969,6 +971,186 @@ class UltimateControlPanel extends HTMLElement {
 
 
   /* Songlängen und HVSC-Version holen; refresh=true fragt den Mirror. */
+
+  /* -------------------------------------------------- Einstellungen */
+  _settingsOpen() {
+    this._settingsView = true;
+    this._flash = null;
+    this._error = null;
+    this._render();
+    if (this._live) {
+      this._hvscStatus(false);
+      this._sidflowStatus(false);
+    }
+  }
+
+  _settingsClose() {
+    this._settingsView = false;
+    this._render();
+  }
+
+  _settingsHtml() {
+    const hvsc = this._hvsc || {};
+    const flow = this._sidflow || {};
+    const cur = this._curator || {};
+    const result = cur.result || null;
+    const counts = (result && result.counts) || {};
+    const text = {
+      "===": "Dateiname und Hash stimmen",
+      "=×#": "Hash stimmt, anderer Name",
+      "!=~": "Name stimmt, Hash nicht",
+      "\\×/": "mehrere Namen, kein Hash",
+      "???": "in HVSC nicht gefunden",
+    };
+    const order = ["===", "=×#", "!=~", "\\×/", "???"];
+    const summary = result
+      ? order
+          .map(
+            (status) => `<div class="srow">
+              <span class="code">${this._esc(status)}</span>
+              <span class="grow">${this._esc(text[status] || "")}</span>
+              <b>${counts[status] || 0}</b>
+            </div>`
+          )
+          .join("")
+      : "";
+    const problems = (result && result.problems) || [];
+    const problemRows = problems
+      .map(
+        (entry) => `<div class="srow">
+          <span class="code">${this._esc(entry.status)}</span>
+          <span class="grow">${this._esc(entry.local_name)}${
+            entry.hvsc_path && entry.hvsc_path !== "N/A"
+              ? ` <span class="hint">→ ${this._esc(entry.hvsc_path)}</span>`
+              : ""
+          }</span>
+        </div>`
+      )
+      .join("");
+    const songCount = hvsc.songlengths || 0;
+    return `
+      <style>
+        :host { display:block; }
+        ha-card { padding:12px; font-size:.9rem; color: var(--primary-text-color,#eee); }
+        .head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+        .head .title { font-weight:600; flex:1; }
+        .head button { font:inherit; font-size:.8rem; padding:2px 10px; border-radius:12px;
+                       border:1px solid var(--divider-color,#444); background:transparent;
+                       color: var(--primary-text-color,#eee); cursor:pointer; }
+        .sec { border:1px solid var(--divider-color,#333); border-radius:10px;
+               padding:10px; margin-bottom:10px; }
+        .sec h3 { font-size:.92rem; margin:0 0 6px; }
+        .sec .line { font-size:.82rem; color: var(--secondary-text-color,#aaa); margin-bottom:6px; }
+        .sec .acts { display:flex; gap:8px; flex-wrap:wrap; }
+        .sec button { font:inherit; font-size:.8rem; padding:3px 10px; border-radius:12px;
+                      border:1px solid var(--divider-color,#444); background:transparent;
+                      color: var(--primary-text-color,#eee); cursor:pointer; }
+        .sec button.primary { border-color: var(--primary-color,#03a9f4); }
+        .sec button:disabled { opacity:.4; cursor:default; }
+        .sec input { font:inherit; font-size:.82rem; width:100%; box-sizing:border-box;
+                     padding:4px 8px; margin-bottom:6px; border-radius:8px;
+                     border:1px solid var(--divider-color,#444); background:transparent;
+                     color: var(--primary-text-color,#eee); }
+        .srow { display:flex; align-items:center; gap:8px; font-size:.8rem;
+                padding:3px 0; border-bottom:1px dotted var(--divider-color,#333); }
+        .srow:last-child { border-bottom:0; }
+        .srow .code { font-family:monospace; min-width:3.2em; }
+        .srow .grow { flex:1; }
+        .hint { color: var(--secondary-text-color,#999); font-size:.75rem; }
+        .warn { color:#ffb86b; }
+      ${retroCss(this._config)}</style>
+      <ha-card>
+        <div class="head">
+          <span class="title">Einstellungen</span>
+          <button id="setBack">‹ Zurück</button>
+        </div>
+        <div class="sec">
+          <h3>Songlängen-Datenbank</h3>
+          <div class="line">${
+            songCount
+              ? `Songlengths.md5 mit <strong>${songCount}</strong> SIDs`
+              : '<span class="warn">Keine Songlängen – jede Melodie spielt 5 Minuten.</span>'
+          }${hvsc.local ? ` · HVSC ${this._esc(hvsc.local)}` : ""}${
+            hvsc.remote && hvsc.update_available
+              ? ` · <span class="warn">Update ${this._esc(hvsc.remote)} verfügbar</span>`
+              : hvsc.remote && hvsc.local
+                ? " · aktuell"
+                : ""
+          }</div>
+          <div class="acts">
+            <button id="setHvscCheck" ${this._hvscBusy ? "disabled" : ""}>Prüfen</button>
+            <button id="setHvscGet" class="primary" ${this._hvscBusy ? "disabled" : ""}>${
+              this._hvscBusy ? "lädt …" : "Holen"
+            }</button>
+          </div>
+        </div>
+        <div class="sec">
+          <h3>SIDFlow</h3>
+          <div class="line">${
+            flow.installed
+              ? `<strong>${flow.tracks || 0}</strong> Tunes${flow.hvsc ? ` · ${this._esc(flow.hvsc)}` : ""}`
+              : '<span class="warn">Keine SIDFlow-Daten – „Ähnlich" braucht sie.</span>'
+          }</div>
+          <div class="acts">
+            <button id="setSidflowGet" class="primary" ${this._sidflowBusy ? "disabled" : ""}>${
+              this._sidflowBusy ? "lädt …" : flow.installed ? "Neu laden" : "SIDFlow-Daten laden"
+            }</button>
+          </div>
+        </div>
+        <div class="sec">
+          <h3>Curator – Auswahl gegen HVSC prüfen</h3>
+          <div class="line">Vergleicht einen eigenen SID-Ordner mit der HVSC, wie
+            <code>curator.zsh</code>. Beide Pfade liegen unter <code>DATA</code>.</div>
+          <input id="curatorSelection" placeholder="Auswahl, z. B. SID/6581/phat"
+                 value="${this._esc(cur.selection || "")}">
+          <input id="curatorHvsc" placeholder="HVSC, z. B. SID/C64Music"
+                 value="${this._esc(cur.hvsc || "")}">
+          <div class="acts">
+            <button id="curatorRun" class="primary" ${cur.busy ? "disabled" : ""}>${
+              cur.busy ? "prüft …" : "Prüfen"
+            }</button>
+            <button id="curatorWrite" ${cur.busy ? "disabled" : ""}>Prüfen und CSV schreiben</button>
+          </div>
+          ${cur.error ? `<div class="msg err">${this._esc(cur.error)}</div>` : ""}
+          ${summary}
+          ${
+            result
+              ? `<div class="line">${result.local_files} Dateien in der Auswahl ·
+                   ${result.hvsc_files} in der HVSC${
+                     result.index_path ? ` · geschrieben: ${this._esc(result.index_path)}` : ""
+                   }</div>`
+              : ""
+          }
+          ${problemRows}
+        </div>
+      </ha-card>`;
+  }
+
+  async _curatorScan(write) {
+    const cur = this._curator;
+    if (!cur || cur.busy) return;
+    if (!String(cur.selection || "").trim()) {
+      cur.error = "Bitte einen Ordner für die Auswahl angeben.";
+      this._render();
+      return;
+    }
+    cur.busy = true;
+    cur.error = null;
+    this._render();
+    try {
+      cur.result = await this._ws("curator_scan", {
+        selection: String(cur.selection).trim(),
+        hvsc: String(cur.hvsc || "").trim(),
+        write: !!write,
+      });
+      this._flash = null;
+    } catch (err) {
+      cur.error = err.message || String(err);
+      cur.result = null;
+    }
+    cur.busy = false;
+    this._render();
+  }
 
   async _hvscStatus(refresh) {
 
@@ -2730,8 +2912,36 @@ class UltimateControlPanel extends HTMLElement {
 
 
 
-    if (this._csdbView) {
+    if (this._settingsView) {
+      this.shadowRoot.innerHTML = this._settingsHtml();
+      const root = this.shadowRoot;
+      const back = root.querySelector("#setBack");
+      if (back) back.addEventListener("click", () => this._settingsClose());
+      const check = root.querySelector("#setHvscCheck");
+      if (check) check.addEventListener("click", () => this._hvscStatus(true));
+      const get = root.querySelector("#setHvscGet");
+      if (get) get.addEventListener("click", () => this._hvscDownload());
+      const flow = root.querySelector("#setSidflowGet");
+      if (flow) flow.addEventListener("click", () => this._sidflowDownload());
+      const run = root.querySelector("#curatorRun");
+      if (run) run.addEventListener("click", () => this._curatorScan(false));
+      const write = root.querySelector("#curatorWrite");
+      if (write) write.addEventListener("click", () => this._curatorScan(true));
+      const sel = root.querySelector("#curatorSelection");
+      if (sel)
+        sel.addEventListener("input", () => {
+          this._curator.selection = sel.value;
+        });
+      const hv = root.querySelector("#curatorHvsc");
+      if (hv)
+        hv.addEventListener("input", () => {
+          this._curator.hvsc = hv.value;
+        });
+      this._restoreScroll(false);
+      return;
+    }
 
+    if (this._csdbView) {
       this.shadowRoot.innerHTML = this._csdbHtml();
 
       const root = this.shadowRoot;
@@ -3664,6 +3874,8 @@ class UltimateControlPanel extends HTMLElement {
 
                     title="Demos von CSDb (csdb.dk)">CSDb</button>
 
+            <button data-settings="1" class="${this._settingsView ? "on" : ""}"
+                    title="Einstellungen: Songlängen, SIDFlow, Curator">⚙</button>
             <button data-import="1" title="SID-Ordner vom Home-Assistant-Rechner importieren">＋</button>
 
           </div>
@@ -3856,6 +4068,8 @@ class UltimateControlPanel extends HTMLElement {
 
       });
 
+    const setTab = root.querySelector("[data-settings]");
+    if (setTab) setTab.addEventListener("click", () => this._settingsOpen());
     const imp = root.querySelector("[data-import]");
 
     if (imp) imp.addEventListener("click", () => this._openImport());
