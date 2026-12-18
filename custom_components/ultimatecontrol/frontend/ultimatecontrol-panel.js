@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.6
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.7
 
  *
 
@@ -4075,6 +4075,7 @@ class UltimateControlPanel extends HTMLElement {
         #playFolder:disabled, #playShuffle:disabled { opacity:.45; cursor:default; }
 
         #playShuffle { font:inherit; font-size:.8rem; padding:4px 10px; border-radius:14px;
+                       white-space:nowrap;
 
                        border:1px solid var(--divider-color,#444); background:transparent;
 
@@ -4179,7 +4180,8 @@ class UltimateControlPanel extends HTMLElement {
 
           } title="Alle SIDs dieses Ordners nacheinander spielen">▶ Ordner abspielen</button>
 
-          <button id="playShuffle" ${this._folderBusy ? "disabled" : ""} title="Zufällige Reihenfolge">🔀</button>
+          <button id="playShuffle" ${this._folderBusy ? "disabled" : ""}
+                  title="Alle SIDs dieses Ordners in zufälliger Reihenfolge spielen">🔀 Ordner zufällig abspielen</button>
 
           <button id="machineReset" ${this._resetting ? "disabled" : ""}
 
