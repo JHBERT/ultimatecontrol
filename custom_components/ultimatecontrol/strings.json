@@ -23,6 +23,13 @@
         "data": {
           "password": "Network password"
         }
+      },
+      "device_type": {
+        "title": "Which Ultimate is this?",
+        "description": "The device did not say what it is. The type decides what the dashboard offers, e.g. the screen mirror needs an Ultimate 64 or a C64 Ultimate.",
+        "data": {
+          "device_type": "Device type"
+        }
       }
     },
     "error": {
@@ -43,7 +50,9 @@
         "data": {
           "scan_interval": "Status polling interval",
           "password": "Network password (leave empty to keep)",
-          "favorites_folder": "Favourites folder (on the HA host)"
+          "favorites_folder": "Favourites folder (on the HA host)",
+          "device_type": "Device type",
+          "favorites_copy": "Favourites copy (flat, in the library)"
         },
         "data_description": {
           "favorites_folder": "Absolute path, e.g. /config/media/favorites. Its SID files are copied into the favourites folder on save; leave empty to manage favourites from the dashboard."
@@ -72,6 +81,15 @@
           "name": "Sub folder",
           "description": "Optional folder inside the library."
         }
+      }
+    }
+  },
+  "selector": {
+    "device_type": {
+      "options": {
+        "ultimate_ii_plus": "1541 Ultimate-II+ (cartridge)",
+        "ultimate_64": "Ultimate 64",
+        "c64_ultimate": "C64 Ultimate"
       }
     }
   }

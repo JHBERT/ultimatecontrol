@@ -36,12 +36,14 @@ from .api import (
     UltimateConnectionError,
 )
 from .const import (
+    CONF_DEVICE_TYPE,
     DISK_EXTENSIONS,
     DOMAIN,
     MANUFACTURER,
     SID_EXTENSIONS,
     SONG_SEPARATOR,
 )
+from .device_type import DEVICE_TYPE_LABELS, resolve_device_type
 from .runtime_data import UltimateControlConfigEntry, UltimateControlRuntimeData
 from .songlengths import ssl_payload_for
 
@@ -146,7 +148,10 @@ class UltimateMediaPlayer(MediaPlayerEntity):
             identifiers={(DOMAIN, self._entry.entry_id)},
             name=self._entry.title,
             manufacturer=MANUFACTURER,
-            model=info.get("product") or "Ultimate II+",
+            model=info.get("product")
+            or DEVICE_TYPE_LABELS[
+                resolve_device_type(self._entry.data.get(CONF_DEVICE_TYPE), info)
+            ],
             sw_version=info.get("firmware_version"),
             hw_version=info.get("fpga_version"),
             configuration_url=self._runtime.api.base_url,

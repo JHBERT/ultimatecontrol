@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.0
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.1
 
  *
 
@@ -5286,7 +5286,7 @@ window.customCards.push({
 
   type: "ultimatecontrol-panel",
 
-  name: "UltimateControl SID-Auswahl",
+  name: "UltimateControl Simple View",
 
   description: "HVSC durchsuchen, Tune wählen, auf dem C64 abspielen, Favoriten verwalten.",
 

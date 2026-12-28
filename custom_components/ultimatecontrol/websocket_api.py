@@ -29,6 +29,7 @@ from .api import UltimateApiError, UltimateConnectionError
 from .csdb import FRONT_URL
 from .const import CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN
 from .library import SidLibrary, SidLibraryError
+from .device_type import capabilities_for, resolve_device_type
 from .runtime_data import UltimateControlRuntimeData
 from .songlengths import count_subtunes, ssl_payload_for, start_song
 
@@ -117,6 +118,10 @@ async def ws_devices(
     devices = []
     for entry in hass.config_entries.async_entries(DOMAIN):
         runtime = entry.runtime_data
+        device_type = resolve_device_type(
+            entry.data.get("device_type"),
+            (runtime.info if runtime is not None else {}) or {},
+        )
         devices.append(
             {
                 "entry_id": entry.entry_id,
@@ -127,6 +132,8 @@ async def ws_devices(
                 "host": entry.data.get(CONF_HOST),
                 "unique_id": entry.unique_id,
                 "info": (runtime.info if runtime is not None else {}) or {},
+                "device_type": device_type,
+                "capabilities": capabilities_for(device_type),
             }
         )
     connection.send_result(msg["id"], devices)

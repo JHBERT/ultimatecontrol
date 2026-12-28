@@ -22,17 +22,24 @@ from homeassistant.helpers.selector import (
     NumberSelectorMode,
     TextSelector,
     TextSelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelectorType,
 )
-
 from .api import (
     UltimateApi,
     UltimateApiError,
     UltimateAuthError,
     UltimateConnectionError,
 )
+from .device_type import (
+    DEVICE_TYPES,
+    detect_device_type,
+    resolve_device_type,
+)
 from .const import (
     DEFAULT_FAVORITES_FOLDER,
+    CONF_DEVICE_TYPE,
     CONF_FAVORITES_COPY,
     CONF_FAVORITES_FOLDER,
     CONF_HOST,
@@ -121,12 +128,19 @@ class UltimateControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
 
                 name = user_input.get(CONF_NAME) or info.get("hostname") or DEFAULT_NAME
-                data = {
-                    CONF_HOST: user_input[CONF_HOST].strip(),
-                    CONF_PORT: user_input.get(CONF_PORT, DEFAULT_PORT),
-                    CONF_PASSWORD: user_input.get(CONF_PASSWORD) or None,
+                self._pending = {
+                    "title": name,
+                    "data": {
+                        CONF_HOST: user_input[CONF_HOST].strip(),
+                        CONF_PORT: user_input.get(CONF_PORT, DEFAULT_PORT),
+                        CONF_PASSWORD: user_input.get(CONF_PASSWORD) or None,
+                    },
                 }
-                return self.async_create_entry(title=name, data=data)
+                detected = detect_device_type(info)
+                if detected is not None:
+                    return self._create(detected)
+                # /v1/info did not name a known product: let the user say.
+                return await self.async_step_device_type()
 
         return self.async_show_form(
             step_id="user",
@@ -134,6 +148,32 @@ class UltimateControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 STEP_USER_SCHEMA, user_input or {}
             ),
             errors=errors,
+        )
+
+    def _create(self, device_type: str) -> ConfigFlowResult:
+        """Create the entry with the device type stored in its data."""
+        data = {**self._pending["data"], CONF_DEVICE_TYPE: device_type}
+        return self.async_create_entry(title=self._pending["title"], data=data)
+
+    async def async_step_device_type(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask which kind of Ultimate this is, when it could not be detected."""
+        if user_input is not None:
+            return self._create(user_input[CONF_DEVICE_TYPE])
+        return self.async_show_form(
+            step_id="device_type",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_DEVICE_TYPE): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(DEVICE_TYPES),
+                            translation_key="device_type",
+                            mode="dropdown",
+                        )
+                    )
+                }
+            ),
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
@@ -214,11 +254,13 @@ class UltimateControlOptionsFlow(OptionsFlow):
             except (UltimateConnectionError, UltimateApiError):
                 errors["base"] = "cannot_connect"
             else:
+                updated = dict(entry.data)
                 if new_password is not None:
-                    self.hass.config_entries.async_update_entry(
-                        entry,
-                        data={**entry.data, CONF_PASSWORD: new_password or None},
-                    )
+                    updated[CONF_PASSWORD] = new_password or None
+                if user_input.get(CONF_DEVICE_TYPE) in DEVICE_TYPES:
+                    updated[CONF_DEVICE_TYPE] = user_input[CONF_DEVICE_TYPE]
+                if updated != dict(entry.data):
+                    self.hass.config_entries.async_update_entry(entry, data=updated)
                 return self.async_create_entry(
                     data={
                         CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
@@ -252,6 +294,20 @@ class UltimateControlOptionsFlow(OptionsFlow):
                 ),
                 vol.Optional(CONF_PASSWORD): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+                vol.Optional(
+                    CONF_DEVICE_TYPE,
+                    default=resolve_device_type(
+                        self.config_entry.data.get(CONF_DEVICE_TYPE),
+                        (getattr(self.config_entry, "runtime_data", None) or None)
+                        and self.config_entry.runtime_data.info,
+                    ),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(DEVICE_TYPES),
+                        translation_key="device_type",
+                        mode="dropdown",
+                    )
                 ),
                 vol.Optional(
                     CONF_FAVORITES_FOLDER,

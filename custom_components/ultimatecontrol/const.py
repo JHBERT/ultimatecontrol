@@ -12,6 +12,8 @@ CONF_SCAN_INTERVAL = "scan_interval"
 CONF_FAVORITES_FOLDER = "favorites_folder"
 # Folder under the library that receives a flat copy of every favourite.
 CONF_FAVORITES_COPY = "favorites_copy"
+# Kind of device (see device_type.py): stored in the config entry.
+CONF_DEVICE_TYPE = "device_type"
 
 DEFAULT_PORT = 80
 DEFAULT_NAME = "Ultimate II+"
