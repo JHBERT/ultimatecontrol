@@ -27,6 +27,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import UltimateApi, UltimateApiError, UltimateConnectionError
 from .const import (
+    CONF_FAVORITES_COPY,
     CONF_FAVORITES_FOLDER,
     CONF_HOST,
     CONF_PASSWORD,
@@ -51,8 +52,8 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.11.1"
-DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.11.1"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.11.2"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.11.2"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
