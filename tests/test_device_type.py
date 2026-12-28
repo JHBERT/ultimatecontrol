@@ -37,8 +37,8 @@ def test_an_old_entry_is_detected_or_a_cartridge():
     assert dt.resolve_device_type("nonsense", {}) == dt.TYPE_ULTIMATE_II_PLUS
 
 
-def test_only_the_cartridge_lacks_the_mirror():
+def test_screen_mirror_is_only_for_the_new_c64_ultimate():
     assert dt.capabilities_for(dt.TYPE_ULTIMATE_II_PLUS)["screen_mirror"] is False
-    assert dt.capabilities_for(dt.TYPE_ULTIMATE_64)["screen_mirror"] is True
-    assert dt.capabilities_for(dt.TYPE_C64_ULTIMATE)["matrix_input"] is True
+    assert dt.capabilities_for(dt.TYPE_ULTIMATE_64)["screen_mirror"] is False
+    assert dt.capabilities_for(dt.TYPE_C64_ULTIMATE)["screen_mirror"] is True
     assert dt.capabilities_for("unknown")["screen_mirror"] is False

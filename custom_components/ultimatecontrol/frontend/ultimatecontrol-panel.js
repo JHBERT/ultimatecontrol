@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.1
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.2
 
  *
 

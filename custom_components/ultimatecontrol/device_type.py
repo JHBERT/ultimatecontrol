@@ -23,11 +23,13 @@ DEVICE_TYPE_LABELS = {
     TYPE_C64_ULTIMATE: "C64 Ultimate",
 }
 
-# What a type can do. The dashboard reads this instead of guessing by name.
+# Only expose capabilities confirmed for this project so far. The screen
+# mirror is specific to the new C64 Ultimate; it does not apply to the
+# cartridge or to the older Ultimate 64.
 CAPABILITIES: dict[str, dict[str, bool]] = {
-    TYPE_ULTIMATE_II_PLUS: {"screen_mirror": False, "audio_stream": False, "matrix_input": False},
-    TYPE_ULTIMATE_64: {"screen_mirror": True, "audio_stream": True, "matrix_input": True},
-    TYPE_C64_ULTIMATE: {"screen_mirror": True, "audio_stream": True, "matrix_input": True},
+    TYPE_ULTIMATE_II_PLUS: {"screen_mirror": False},
+    TYPE_ULTIMATE_64: {"screen_mirror": False},
+    TYPE_C64_ULTIMATE: {"screen_mirror": True},
 }
 
 
