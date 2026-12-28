@@ -35,6 +35,9 @@ class UltimateControlRuntimeData:
     queue_listeners: list[Any] = field(default_factory=list)
     # Saved playlists (playlist.py); created on first use.
     playlists: Any = None
+    # Folder under the library that gets a flat copy of every favourite;
+    # empty until the options name one.
+    favorites_copy: str = ""
     # The SIDFlow similarity bundle of this entry (station.py); created on
     # first use, so an installation without the bundle never reads it.
     station: Any = None

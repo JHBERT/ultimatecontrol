@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.8
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.0
 
  *
 
@@ -682,6 +682,7 @@ class UltimateControlPanel extends HTMLElement {
     this._picker = null;
     this._fkeyBusy = null;
     this._devSub = null;
+    this._curatorChoices = null;
     this._nowName = "";
     this._nowError = null;
     this._plBusy = false;
@@ -1272,6 +1273,33 @@ class UltimateControlPanel extends HTMLElement {
             }</button>
           </div>
           ${cur.error ? `<div class="msg err">${this._esc(cur.error)}</div>` : ""}
+          ${
+            (cur.choices || []).length
+              ? `<div class="sec"><h3>Zweifelhafte Dateien – bitte wählen</h3>
+            ${(cur.choices || [])
+              .map(
+                (choice) => `<div class="srow">
+              <b class="grow">${this._esc(choice.local_name)}</b>
+            </div>
+            ${
+              (choice.candidates || []).length
+                ? (choice.candidates || [])
+                    .map(
+                      (cand) => `<div class="srow">
+                  <span class="hint">└</span>
+                  <span class="grow">${this._esc(cand.path)}</span>
+                  <button data-cmerge="${this._esc(choice.local_name)}|${this._esc(cand.path)}"
+                          ${cur.busy ? "disabled" : ""}>Übernehmen</button>
+                </div>`
+                    )
+                    .join("")
+                : `<div class="srow"><span class="hint">└ kein HVSC-Kandidat gefunden – Datei bleibt, wie sie ist</span></div>`
+            }`
+              )
+              .join("")}
+          </div>`
+              : ""
+          }
           ${summary}
           ${
             result
@@ -1355,7 +1383,7 @@ class UltimateControlPanel extends HTMLElement {
     this._render();
   }
 
-  async _curatorMerge() {
+  async _curatorMerge(choices) {
     const cur = this._curator;
     if (!cur || cur.busy) return;
     if (!String(cur.selection || "").trim()) {
@@ -1365,21 +1393,41 @@ class UltimateControlPanel extends HTMLElement {
     }
     cur.busy = true;
     cur.error = null;
+    if (choices) cur.choices = choices;
     this._render();
     try {
-      const plan = await this._ws("curator_merge", {
+      const answer = await this._ws("curator_merge", {
         selection: String(cur.selection).trim(),
         hvsc: String(cur.hvsc || "").trim(),
         target: String(cur.selection).trim(),
-        copy: false,
+        copy: !!choices,
+        choices: choices || [],
       });
-      cur.merge = plan;
-      this._flash = `${(plan.taken || []).length} Tune(s) würden übernommen`;
+      cur.merge = answer;
+      cur.choices = (answer.choices || []).length ? answer.choices : null;
+      if (choices) {
+        cur.result = null;
+        this._flash = `${(answer.copied || 0)} Datei(en) übernommen`;
+        cur.merge = null;
+      } else if (!cur.choices) {
+        this._flash = "Nichts zu tun – alles eindeutig.";
+      }
     } catch (err) {
       cur.error = err.message || String(err);
     }
     cur.busy = false;
     this._render();
+  }
+
+  async _curatorChoose(localName, hvscPath) {
+    const cur = this._curator;
+    if (!cur) return;
+    const picked = { local_name: localName, hvsc_path: hvscPath };
+    const open = (cur.choices || []).filter(
+      (choice) => (choice.local_name || "") !== localName
+    );
+    await this._curatorMerge([picked, ...open.flatMap((c) => (c.picked ? [c.picked] : []))]);
+    /* Nach dem Übernehmen bleibt der Rest zweifelhaft und wird wieder angefragt. */
   }
 
   async _curatorScan(write) {
@@ -2246,9 +2294,11 @@ class UltimateControlPanel extends HTMLElement {
 
     try {
 
-      await this._ws("favorite_add", { path: cur.path });
+      const answer = await this._ws("favorite_add", { path: cur.path });
 
-      this._flash = `${cur.name} liegt jetzt in den Favoriten`;
+      this._flash = answer.flat_copy
+        ? `${cur.name} in den Favoriten, Kopie in ${answer.flat_copy}`
+        : `${cur.name} liegt jetzt in den Favoriten`;
 
     } catch (err) {
 
@@ -3185,6 +3235,16 @@ class UltimateControlPanel extends HTMLElement {
       if (write) write.addEventListener("click", () => this._curatorScan(true));
       const mergeBtn = root.querySelector("#curatorMerge");
       if (mergeBtn) mergeBtn.addEventListener("click", () => this._curatorMerge());
+      root.querySelectorAll("[data-cmerge]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const where = String(el.dataset.cmerge || "").indexOf("|");
+          if (where < 0) return;
+          this._curatorChoose(
+            el.dataset.cmerge.slice(0, where),
+            el.dataset.cmerge.slice(where + 1)
+          );
+        })
+      );
       root.querySelectorAll("[data-pick]").forEach((el) =>
         el.addEventListener("click", () => this._pickerOpen(el.dataset.pick))
       );

@@ -33,6 +33,7 @@ from .api import (
 )
 from .const import (
     DEFAULT_FAVORITES_FOLDER,
+    CONF_FAVORITES_COPY,
     CONF_FAVORITES_FOLDER,
     CONF_HOST,
     CONF_NAME,
@@ -224,6 +225,9 @@ class UltimateControlOptionsFlow(OptionsFlow):
                         CONF_FAVORITES_FOLDER: (
                             user_input.get(CONF_FAVORITES_FOLDER) or ""
                         ).strip(),
+                        CONF_FAVORITES_COPY: (
+                            user_input.get(CONF_FAVORITES_COPY) or ""
+                        ).strip(),
                     }
                 )
 
@@ -252,6 +256,10 @@ class UltimateControlOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_FAVORITES_FOLDER,
                     default=self.config_entry.options.get(CONF_FAVORITES_FOLDER, ""),
+                ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
+                vol.Optional(
+                    CONF_FAVORITES_COPY,
+                    default=self.config_entry.options.get(CONF_FAVORITES_COPY, ""),
                 ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
             }
         )

@@ -10,6 +10,8 @@ CONF_NAME = "name"
 CONF_SCAN_INTERVAL = "scan_interval"
 # Folder on the Home Assistant host whose SIDs become the favourites folder.
 CONF_FAVORITES_FOLDER = "favorites_folder"
+# Folder under the library that receives a flat copy of every favourite.
+CONF_FAVORITES_COPY = "favorites_copy"
 
 DEFAULT_PORT = 80
 DEFAULT_NAME = "Ultimate II+"

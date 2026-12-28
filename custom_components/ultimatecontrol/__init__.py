@@ -51,7 +51,7 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.9.8"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.0"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
@@ -106,6 +106,7 @@ async def async_setup_entry(
     library = SidLibrary(media_path, songlengths)
     await hass.async_add_executor_job(library.ensure_dirs)
     favorites_folder = entry.options.get(CONF_FAVORITES_FOLDER) or ""
+    favorites_copy = (entry.options.get(CONF_FAVORITES_COPY) or "").strip().strip("/")
     if favorites_folder:
         await _async_seed_favorites(hass, library, favorites_folder)
 
@@ -115,6 +116,7 @@ async def async_setup_entry(
         media_path=media_path,
         songlengths=songlengths,
         library=library,
+        favorites_copy=favorites_copy,
     )
     # The folder queue: its timer must be a Home Assistant background task, so
     # it is stopped with the entry instead of outliving it.

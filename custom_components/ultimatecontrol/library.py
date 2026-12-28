@@ -69,6 +69,26 @@ class SidFile:
         return self.lengths[0] if self.lengths else None
 
 
+def sid_musician(path: Path) -> str:
+    """Return the musician of a SID file, or the folder it sits in.
+
+    The PSID/RSID header holds the musician at ``0x25`` as 32 bytes of
+    PETSCII-ish text, zero padded. When the header is silent, the name of the
+    folder one level up is used - in an HVSC layout that is the composer.
+    """
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(0x45)
+    except OSError:
+        header = b""
+    if len(header) >= 0x45:
+        raw = header[0x25:0x45].split(b"\x00")[0]
+        text = raw.decode("latin-1", "replace").strip()
+        if text:
+            return _FORBIDDEN.sub("", text).strip() or path.parent.name
+    return path.parent.name
+
+
 def _clean_relative(path: str) -> str:
     """Return a safe relative path inside the library."""
     cleaned = (path or "").strip().strip("/")
@@ -241,6 +261,41 @@ class SidLibrary:
         if not target.exists():
             shutil.copy2(source, target)
         return target
+
+    def flat_copy(self, relative: str, folder: str) -> Path:
+        """Copy a tune flat into ``folder``, with a unique file name.
+
+        ``folder`` sits under the library root and is created when missing.
+        The copy keeps only the file itself - no sub folders. When the name is
+        taken, the musician from the SID header (or the HVSC folder the tune
+        sits in) is prefixed, and the extension stays.
+        """
+        relative = _clean_relative(relative)
+        source = self.library_path(relative)
+        if not source.is_file():
+            raise SidLibraryError(f"Not in the library: {relative}")
+        target_dir = self.library_dir / _clean_relative(folder)
+        if target_dir.resolve() == source.resolve():
+            return source
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / source.name
+        if not target.exists():
+            shutil.copy2(source, target)
+            return target
+        musician = sid_musician(source)
+        stem = source.stem
+        suffix = source.suffix
+        candidate = target_dir / f"{musician} - {stem}{suffix}"
+        if not candidate.exists():
+            shutil.copy2(source, candidate)
+            return candidate
+        counter = 2
+        while True:
+            candidate = target_dir / f"{musician} - {stem} {counter}{suffix}"
+            if not candidate.exists():
+                shutil.copy2(source, candidate)
+                return candidate
+            counter += 1
 
     def remove_favorite(self, relative: str) -> bool:
         """Remove one favourite; returns whether a file was removed."""

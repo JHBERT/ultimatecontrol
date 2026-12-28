@@ -257,14 +257,21 @@ def merge(
     hvsc_root: Path,
     target: Path | None = None,
     copy: bool = True,
+    choices: Iterable[tuple[str, str]] | None = None,
     index: dict[str, list[Path]] | None = None,
 ) -> dict[str, object]:
-    """Take every tune the selection is missing or has outdated into ``target``.
+    """Take the tunes the selection is missing into ``target``.
 
-    This is the other half of the curator: ``scan`` says what differs, ``merge``
-    acts on it. A tune is taken over when HVSC has it by hash (``=×#``) or when
-    the name matches but the payload differs (``!=~``). Files HVSC does not know
-    (``???``) and ambiguous ones (``\×/``) are left alone - they want a human.
+    This is the other half of the curator: ``scan`` says what differs,
+    ``merge`` acts on it.
+
+    Only an unambiguous HVSC match replaces a file: a tune the selection does
+    not have, or one whose name matches and whose hash does not *and* whose
+    name HVSC holds exactly once. Ambiguous (``\×/``) and unknown (``???``)
+    entries are reported as ``choices`` instead - one line per questionable
+    file with the HVSC candidates next to it, which the dashboard lists as
+    buttons. ``choices`` is the answer to that: ``(local_name, hvsc_path)``
+    pairs to take over, last step of the round trip.
 
     With ``copy`` False nothing is written; the plan is only reported, which is
     what the card shows before the user commits.
@@ -275,17 +282,61 @@ def merge(
     result = scan(selection, hvsc_root, index=index)
     taken: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
+    questionables: list[dict[str, object]] = []
+    picked = {(name, path) for name, path in (choices or [])}
+    wanted_names = {name for name, _ in picked}
+
     for entry in result.entries:
-        if entry.status in (VERIFIED, UPDATE):
-            taken.append(entry.as_dict())
-        elif entry.status in PROBLEMS:
+        # Der Benutzer hat für diesen Zweifelsfall entschieden.
+        if entry.local_name in wanted_names:
+            hit = next(
+                (
+                    (hvsc_path,)
+                    for local_name, hvsc_path in picked
+                    if local_name == entry.local_name
+                ),
+                None,
+            )
+            if hit is not None:
+                taken.append({**entry.as_dict(), "hvsc_path": hit[0]})
+            continue
+        if entry.status == UPDATE:
+            only = index.get(entry.hvsc_name) or []
+            if len(only) == 1:
+                taken.append(entry.as_dict())
+            else:
+                questionables.append(
+                    _question(entry.local_name, [entry.hvsc_name], index, hvsc_root)
+                )
+        elif entry.status in (AMBIGUOUS, UNKNOWN):
             skipped.append(entry.as_dict())
-    # Was die Auswahl gar nicht hat, kommt aus der HVSC dazu: gleicher Name oder
-    # gleicher Hash zaehlt als vorhanden, alles andere wird uebernommen.
+            question = _question(
+                entry.local_name, entry_hvsc_names(entry), index, hvsc_root
+            )
+            known = next(
+                (
+                    q
+                    for q in questionables
+                    if q["local_name"] == entry.local_name
+                ),
+                None,
+            )
+            if known is None:
+                questionables.append(question)
+            else:
+                for candidate in question["candidates"]:
+                    if candidate not in known["candidates"]:
+                        known["candidates"].append(candidate)
+
+    # Was die Auswahl gar nicht hat, kommt aus der HVSC dazu: gleicher Name
+    # oder gleicher Hash zaehlt als vorhanden, alles andere wird uebernommen.
+    # Namen, die gerade als zweifelhaft laufen, sind nicht "unbekannt": sie
+    # warten auf eine Entscheidung und kommen hier nicht ein zweites Mal.
+    questionable_names = {q["local_name"] for q in questionables}
     known_names = {entry.local_name for entry in result.entries}
     known_hashes = {entry.local_hash for entry in result.entries}
     for name, paths in sorted(index.items()):
-        if name in known_names:
+        if name in known_names or name in questionable_names:
             continue
         for candidate in paths:
             digest = hash_file(candidate)
@@ -295,6 +346,7 @@ def merge(
                 _entry(VERIFIED, candidate, digest, candidate, hvsc_root, digest).as_dict()
             )
             break
+    copied = 0
     if copy:
         target.mkdir(parents=True, exist_ok=True)
         for entry in taken:
@@ -305,13 +357,65 @@ def merge(
             if destination.resolve() == source.resolve():
                 continue
             destination.write_bytes(source.read_bytes())
+            copied += 1
     return {
         "taken": taken,
         "skipped": skipped,
-        "copied": len(taken) if copy else 0,
+        "choices": questionables,
+        "copied": copied,
         "target": str(target),
         "counts": result.counts(),
     }
+
+
+def entry_hvsc_names(entry: CuratorEntry) -> list[str]:
+    """Return the HVSC names a questionable entry could come from."""
+    if entry.status == UNKNOWN:
+        return []
+    return [entry.hvsc_name] if entry.hvsc_name != "N/A" else []
+
+
+def _question(
+    local_name: str,
+    hvsc_names: list[str],
+    index: dict[str, list[Path]],
+    hvsc_root: Path,
+) -> dict[str, object]:
+    """One questionable file with the HVSC candidates the card may offer."""
+    candidates: list[dict[str, str]] = []
+    for name in hvsc_names:
+        for path in index.get(name, []):
+            candidates.append(
+                {"name": name, "path": _relative(path, hvsc_root)}
+            )
+    return {"local_name": local_name, "candidates": candidates}
+
+
+def _relative(path: Path, hvsc_root: Path) -> str:
+    try:
+        return str(path.relative_to(hvsc_root)).replace("\\", "/")
+    except ValueError:
+        return str(path)
+
+
+def replace_one(
+    selection: Path,
+    hvsc_root: Path,
+    local_name: str,
+    hvsc_path: str,
+    target: Path | None = None,
+) -> Path:
+    """Copy one HVSC file over ``local_name`` - the answer to a choice."""
+    target = target or selection
+    source = hvsc_root / hvsc_path
+    if not source.is_file():
+        raise CuratorError(f"Nicht in der HVSC: {hvsc_path}")
+    destination = target / local_name
+    if destination.resolve() == source.resolve():
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(source.read_bytes())
+    return destination
 
 
 def write_csv(entries: Iterable[CuratorEntry], target: Path) -> Path:

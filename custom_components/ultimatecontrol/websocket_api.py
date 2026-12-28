@@ -280,15 +280,38 @@ async def ws_inspect(
 async def ws_favorite_add(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Copy a library file into the favourites folder."""
+    """Copy a library file into the favourites folder.
+
+    When the entry options name a flat folder, a second, plain copy of the
+    tune is placed there: no sub folders, and a name that collides with one
+    already present is prefixed with the musician from the SID header (or the
+    HVSC folder the tune sits in), so "Golden Sid.sid" twice does not lose one.
+    """
     runtime = _runtime(hass, msg["entry_id"])
     library = _library(runtime)
+    flat = (runtime.favorites_copy or "").strip().strip("/")
     try:
         target = await hass.async_add_executor_job(library.add_favorite, msg["path"])
     except SidLibraryError as err:
         connection.send_error(msg["id"], "not_found", str(err))
         return
-    connection.send_result(msg["id"], {"path": str(target.relative_to(library.favorites_dir))})
+    copied: str | None = None
+    if flat:
+        try:
+            copy = await hass.async_add_executor_job(
+                library.flat_copy, msg["path"], flat
+            )
+        except SidLibraryError as err:
+            connection.send_error(msg["id"], "not_found", str(err))
+            return
+        copied = str(copy.relative_to(library.library_dir)).replace("\\", "/")
+    connection.send_result(
+        msg["id"],
+        {
+            "path": str(target.relative_to(library.favorites_dir)),
+            "flat_copy": copied,
+        },
+    )
 
 
 @websocket_api.websocket_command(
@@ -493,6 +516,10 @@ async def ws_image_play(
     except SidLibraryError as err:
         connection.send_error(msg["id"], "not_found", str(err))
         return
+    # A demo or a program on the device ends the playlist: the timer would
+    # otherwise drop the next SID on top of it.
+    queue_for(runtime).stop()
+    notify_queue(runtime)
     suffix = path.suffix.lower()
     started: str | None = None
     try:
@@ -575,6 +602,7 @@ async def ws_image_play(
         vol.Optional("hvsc", default=""): str,
         vol.Optional("target", default=""): str,
         vol.Optional("copy", default=False): bool,
+        vol.Optional("choices", default=[]): list,
     }
 )
 @websocket_api.async_response
@@ -585,6 +613,8 @@ async def ws_curator_merge(
 
     Without ``copy`` only the plan is reported, so the card can show what would
     happen before anything is written. ``target`` defaults to the selection.
+    ``choices`` carries the answer to a previous plan: ``(local_name,
+    hvsc_path)`` pairs the user picked among the questionable files.
     """
     from . import curator
 
@@ -607,9 +637,21 @@ async def ws_curator_merge(
             )
             return
 
+    choices = []
+    for choice in msg.get("choices") or []:
+        if not isinstance(choice, dict) or not choice.get("local_name"):
+            continue
+        choices.append(
+            (str(choice["local_name"]), str(choice.get("hvsc_path") or ""))
+        )
+
     def _run() -> dict[str, Any]:
         return curator.merge(
-            root / selection, root / hvsc, root / target, copy=msg["copy"]
+            root / selection,
+            root / hvsc,
+            root / target,
+            copy=msg["copy"],
+            choices=choices,
         )
 
     try:
