@@ -146,6 +146,7 @@ def _module():
     const.CONF_HOST = "host"
     const.CONF_PASSWORD = "password"
     const.CONF_PORT = "port"
+    const.CONF_DEVICE_TYPE = "device_type"
     const.DEFAULT_PORT = 80
     const.DISK_EXTENSIONS = {".d64", ".d71", ".d81", ".g64", ".g71"}
     const.SID_EXTENSIONS = {".sid"}

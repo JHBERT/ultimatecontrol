@@ -69,6 +69,7 @@ def _host_folders_module(tmp_path: Path):
     const.CONF_HOST = "host"
     const.CONF_PASSWORD = "password"
     const.CONF_PORT = "port"
+    const.CONF_DEVICE_TYPE = "device_type"
     const.DEFAULT_PORT = 80
     const.SID_CACHE_DIR = "ultimatecontrol"
     api = types.ModuleType("ultimatecontrol.api")
@@ -85,6 +86,17 @@ def _host_folders_module(tmp_path: Path):
     class SidLibraryError(Exception):
         pass
     library.SidLibraryError = SidLibraryError
+    songlengths = types.ModuleType("ultimatecontrol.songlengths")
+    songlengths.count_subtunes = lambda data: 1
+    songlengths.ssl_payload_for = lambda data, db: b""
+    songlengths.start_song = lambda data: 1
+    csdb = types.ModuleType("ultimatecontrol.csdb")
+    csdb.FRONT_URL = "http://csdb.dk/"
+    stubs_extra = {
+        **stubs_extra,
+        "ultimatecontrol.songlengths": songlengths,
+        "ultimatecontrol.csdb": csdb,
+    }
 
     # "homeassistant.components" must be a package, else the sub module imports
     # inside websocket_api.py cannot resolve.

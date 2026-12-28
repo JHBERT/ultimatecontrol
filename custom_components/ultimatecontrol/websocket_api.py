@@ -27,7 +27,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import UltimateApiError, UltimateConnectionError
 from .csdb import FRONT_URL
-from .const import CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN
+from .const import CONF_DEVICE_TYPE, CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN
 from .library import SidLibrary, SidLibraryError
 from .device_type import capabilities_for, resolve_device_type
 from .runtime_data import UltimateControlRuntimeData
@@ -139,6 +139,57 @@ async def ws_devices(
     connection.send_result(msg["id"], devices)
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/deck_status", vol.Required("entry_id"): str}
+)
+@websocket_api.async_response
+async def ws_deck_status(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Everything the Deck View shows in one call: info, drives, playing.
+
+    The Simple View asks the commands one by one; the Deck draws its whole
+    surface at once, so it fetches its state in one round trip. Every part
+    fails on its own: a command the firmware does not know leaves its section
+    empty instead of breaking the page.
+    """
+    runtime = _runtime(hass, msg["entry_id"])
+    api = runtime.api
+
+    info: dict[str, Any] = {}
+    try:
+        info = await api.async_get_info()
+    except UltimateApiError:
+        info = {}
+
+    drives: dict[str, Any] = {}
+    try:
+        drives = await api.async_get_drives()
+    except UltimateApiError:
+        drives = {}
+
+    queue = queue_for(runtime).state.as_dict()
+
+    connection.send_result(
+        msg["id"],
+        {
+            "info": info,
+            "device_type": resolve_device_type(entry_type_of(hass, msg["entry_id"]), info),
+            "drives": drives,
+            "queue": queue,
+            "current": getattr(runtime, "last_played", None) or {},
+        },
+    )
+
+
+def entry_type_of(hass: HomeAssistant, entry_id: str) -> str | None:
+    """Return the device type stored in the entry, or None."""
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None:
+        return None
+    return entry.data.get(CONF_DEVICE_TYPE)
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register the websocket commands once for the whole integration."""
@@ -147,6 +198,7 @@ def async_register(hass: HomeAssistant) -> None:
     hass.data[f"{DOMAIN}_ws_registered"] = True
 
     websocket_api.async_register_command(hass, ws_devices)
+    websocket_api.async_register_command(hass, ws_deck_status)
     websocket_api.async_register_command(hass, ws_browse)
     websocket_api.async_register_command(hass, ws_inspect)
     websocket_api.async_register_command(hass, ws_favorite_add)

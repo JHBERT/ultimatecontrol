@@ -81,6 +81,7 @@ def _websocket_module(tmp_path: Path, runtime):
     const.CONF_HOST = "host"
     const.CONF_PASSWORD = "password"
     const.CONF_PORT = "port"
+    const.CONF_DEVICE_TYPE = "device_type"
     const.DEFAULT_PORT = 80
     const.SID_CACHE_DIR = "ultimatecontrol"
 

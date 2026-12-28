@@ -52,6 +52,7 @@ CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
 PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.10.2"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.10.2"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
@@ -139,6 +140,7 @@ async def async_setup_entry(
     _async_serve_panel(hass)
     _async_register_services(hass)
     lovelace.async_ensure_resource(hass, PANEL_URL)
+    lovelace.async_ensure_resource(hass, DECK_URL)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -182,7 +184,30 @@ class PanelView(HomeAssistantView):
 
 def async_serve_panel_source() -> bytes:
     """Return the card's source (read on demand from the integration folder)."""
-    return (Path(__file__).parent / "frontend" / "ultimatecontrol-panel.js").read_bytes()
+    return _serve_frontend("ultimatecontrol-panel.js")
+
+
+def _serve_frontend(name: str) -> bytes:
+    """Return one file of the frontend folder, read on demand."""
+    return (Path(__file__).parent / "frontend" / name).read_bytes()
+
+
+class DeckView(HomeAssistantView):
+    """Serve the Deck View card as a JS module (same rules as the panel)."""
+
+    url = "/ultimatecontrol_panel/ultimatecontrol-deck.js"
+    name = f"api:{DOMAIN}:deck"
+    requires_auth = False
+
+    async def get(self, request):  # noqa: ANN001
+        """Return the card."""
+        from aiohttp import web
+
+        return web.Response(
+            body=_serve_frontend("ultimatecontrol-deck.js"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
 
 
 async def _async_handle_import(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -299,7 +324,8 @@ def _async_serve_panel(hass: HomeAssistant) -> None:
     """Register the card view (idempotent: several entries share one view)."""
     if not hass.data.get(f"{DOMAIN}_panel_served"):
         hass.http.register_view(PanelView())
-        hass.data[f"{DOMAIN}_panel_served"] = True
+    hass.http.register_view(DeckView())
+    hass.data[f"{DOMAIN}_panel_served"] = True
 
 
 async def _async_seed_favorites(
