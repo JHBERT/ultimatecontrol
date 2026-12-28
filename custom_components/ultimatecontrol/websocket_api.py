@@ -170,11 +170,13 @@ async def ws_deck_status(
 
     queue = queue_for(runtime).state.as_dict()
 
+    device_type = resolve_device_type(entry_type_of(hass, msg["entry_id"]), info)
     connection.send_result(
         msg["id"],
         {
             "info": info,
-            "device_type": resolve_device_type(entry_type_of(hass, msg["entry_id"]), info),
+            "device_type": device_type,
+            "capabilities": capabilities_for(device_type),
             "drives": drives,
             "queue": queue,
             "current": getattr(runtime, "last_played", None) or {},
@@ -208,6 +210,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_play)
     websocket_api.async_register_command(hass, ws_image_play)
     websocket_api.async_register_command(hass, ws_machine_reset)
+    websocket_api.async_register_command(hass, ws_drive_unmount)
     websocket_api.async_register_command(hass, ws_curator_scan)
     websocket_api.async_register_command(hass, ws_function_key)
     websocket_api.async_register_command(hass, ws_curator_merge)
@@ -808,6 +811,27 @@ async def ws_curator_scan(
         connection.send_error(msg["id"], "scan_failed", str(err))
         return
     connection.send_result(msg["id"], answer)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/drive_unmount",
+        vol.Required("entry_id"): str,
+        vol.Optional("drive", default="a"): vol.In(("a", "b")),
+    }
+)
+@websocket_api.async_response
+async def ws_drive_unmount(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Eject a mounted disk image (Deck View)."""
+    runtime = _runtime(hass, msg["entry_id"])
+    try:
+        await runtime.api.async_unmount_drive(drive=msg["drive"])
+    except UltimateApiError as err:
+        connection.send_error(msg["id"], "device_error", str(err))
+        return
+    connection.send_result(msg["id"], {"ejected": msg["drive"]})
 
 
 @websocket_api.websocket_command(
