@@ -51,8 +51,8 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.11.0"
-DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.11.0"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.11.1"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.11.1"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
@@ -324,7 +324,7 @@ def _async_serve_panel(hass: HomeAssistant) -> None:
     """Register the card view (idempotent: several entries share one view)."""
     if not hass.data.get(f"{DOMAIN}_panel_served"):
         hass.http.register_view(PanelView())
-    hass.http.register_view(DeckView())
+        hass.http.register_view(DeckView())
     hass.data[f"{DOMAIN}_panel_served"] = True
 
 
