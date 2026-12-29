@@ -90,3 +90,76 @@ def test_the_device_list_names_the_media_player_entity():
     source = (_PKG / "websocket_api.py").read_text(encoding="utf-8")
     assert '"entity_id": _media_player_entity(hass, entry.entry_id)' in source
     assert 'f"{entry_id}_media_player"' in source
+
+
+# ---- Media player properties: what is implemented, and what is left None ----
+import re as _re
+
+
+def _entity_source(name):
+    source = (_PKG / "media_player.py").read_text(encoding="utf-8")
+    start = source.index(f"class {name}")
+    end = source.find("\nclass ", start + 1)
+    return source[start : end if end != -1 else len(source)]
+
+
+def test_the_real_device_has_no_properties_it_cannot_fill():
+    real = _entity_source("UltimateMediaPlayer")
+    # no seek, no grouping, no search, no announce: the C64 cannot do them
+    for flag in ("SEEK", "GROUPING", "SEARCH_MEDIA", "MEDIA_ANNOUNCE", "MEDIA_ENQUEUE"):
+        assert f"MediaPlayerEntityFeature.{flag}" not in real
+    for prop in ("media_series_title", "media_season", "media_episode", "media_channel",
+                 "media_image_url", "app_id", "app_name", "group_members", "media_album_artist"):
+        assert f"def {prop}" not in real
+
+
+def test_the_real_device_volume_and_sound_mode_depend_on_the_firmware():
+    real = _entity_source("UltimateMediaPlayer")
+    # volume/mute/sound mode appear only when mixer and filter were found
+    assert "def supported_features" in real
+    assert "if self._mixer_values:" in real and "if self._filter_values:" in real
+    for name in ("volume_level", "is_volume_muted", "sound_mode", "sound_mode_list", "shuffle", "repeat",
+                 "media_artist", "media_album_name", "media_track", "media_content_id", "media_playlist"):
+        assert f"def {name}" in real
+    for method in ("async_set_volume_level", "async_volume_up", "async_volume_down", "async_mute_volume",
+                   "async_select_sound_mode", "async_set_shuffle", "async_set_repeat",
+                   "async_clear_playlist", "async_browse_media", "async_media_next_track"):
+        assert f"def {method}" in real
+
+
+def test_the_virtual_player_offers_what_a_browser_player_can_do():
+    virtual = _entity_source("SidPlayerEntity")
+    for flag in ("SEEK", "VOLUME_STEP", "VOLUME_MUTE", "SELECT_SOUND_MODE", "SELECT_SOURCE",
+                 "PLAY_MEDIA", "MEDIA_ENQUEUE", "BROWSE_MEDIA", "CLEAR_PLAYLIST", "SHUFFLE_SET", "REPEAT_SET"):
+        assert f"MediaPlayerEntityFeature.{flag}" in virtual
+    for flag in ("TURN_ON", "TURN_OFF", "GROUPING", "SEARCH_MEDIA", "MEDIA_ANNOUNCE"):
+        assert f"MediaPlayerEntityFeature.{flag}" not in virtual
+    card = (_PKG / "frontend" / "ultimatecontrol-sidplayer.js").read_text(encoding="utf-8")
+    for command in ("volume_step", "mute", "model", "source", "clear", "seek", "play_media"):
+        assert f'case "{command}"' in card
+
+
+def test_the_feature_bits_the_cards_test_match_home_assistant():
+    # values from homeassistant/components/media_player/const.py
+    bits = {"VOLUME_SET": 4, "VOLUME_MUTE": 8, "CLEAR_PLAYLIST": 8192, "SHUFFLE_SET": 32768,
+            "SELECT_SOUND_MODE": 65536, "REPEAT_SET": 262144}
+    for name in ("ultimatecontrol-panel.js", "ultimatecontrol-deck.js"):
+        card = (_PKG / "frontend" / name).read_text(encoding="utf-8")
+        for bit in (4, 8, 8192, 32768, 65536, 262144):
+            assert f"can({bit})" in card
+    assert set(bits.values()) == {4, 8, 8192, 32768, 65536, 262144}
+
+
+def test_the_volume_steps_map_between_the_mixer_and_a_level():
+    source = (_PKG / "media_player.py").read_text(encoding="utf-8")
+    ns = {}
+    start = source.index('UNITY_DB = ')
+    snippet = source[start : source.index("\n\nasync def async_setup_entry")]
+    exec("from __future__ import annotations\n" + snippet.replace("MIXER_REFRESH_SECONDS = 60", ""), ns)
+    values = ["OFF", "-42 dB", "-6 dB", " 0 dB", "+6 dB"]
+    assert ns["_level_to_step"](values, 0) == "OFF"
+    assert ns["_level_to_step"](values, 1) == " 0 dB"       # never louder than 0 dB
+    assert ns["_level_to_step"](values, 0.5) == "-42 dB" or ns["_level_to_step"](values, 0.5) == "-6 dB"
+    assert ns["_step_to_level"](values, " 0 dB") == 1.0
+    assert ns["_step_to_level"](values, "OFF") == 0.0
+    assert ns["_step_to_level"](values, "+6 dB") == 1.0

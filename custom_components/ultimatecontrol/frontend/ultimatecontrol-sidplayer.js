@@ -103,7 +103,7 @@ class UltimateControlSidPlayer extends HTMLElement {
     this._length = DEFAULT_LENGTH;
     this._volume = 0.8;
     this._shuffle = false;
-    this._repeat = false;
+    this._repeat = "off";
     this._model = "auto";
     this._message = "";
     this._error = false;
@@ -115,7 +115,7 @@ class UltimateControlSidPlayer extends HTMLElement {
       const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
       if (typeof saved.volume === "number") this._volume = saved.volume;
       this._shuffle = !!saved.shuffle;
-      this._repeat = !!saved.repeat;
+      this._repeat = saved.repeat === true ? "all" : (["all", "one"].includes(saved.repeat) ? saved.repeat : "off");
       if (saved.model) this._model = saved.model;
       if (saved.source) this._source = saved.source;
     } catch (e) { /* ignore */ }
@@ -210,17 +210,70 @@ class UltimateControlSidPlayer extends HTMLElement {
       case "stop": this._stop(); break;
       case "next": this._next(); break;
       case "previous": this._prev(); break;
-      case "volume":
-        this._volume = Math.min(1, Math.max(0, Number(value)));
-        if (this._gain) this._gain.gain.value = this._volume;
-        { const v = this.shadowRoot.querySelector("#vol"); if (v) v.value = this._volume; }
-        this._save();
+      case "volume": this._setVolume(Number(value)); break;
+      case "volume_step":
+        this._setVolume(this._volume + Number(value)); break;
+      case "mute": this._mute(!!value); break;
+      case "model": this._model = String(value); this._save(); this._applyModel();
+        { const m = this.shadowRoot.querySelector("#model"); if (m) m.value = this._model; }
         break;
+      case "source": this._source = value === "favorites" ? "favorites" : "library"; this._save(); this._browse(""); break;
+      case "clear":
+        this._queue = []; this._index = -1; this._playing = false;
+        if (this._engine) this._engine.start(this._engine.subtune());
+        this._renderQueue(); break;
+      case "seek": this._seek(Number(value)); return;
+      case "play_media": this._playMedia(value); return;
       case "shuffle": this._shuffle = !!value; this._save(); break;
-      case "repeat": this._repeat = !!value; this._save(); break;
+      case "repeat": this._repeat = ["all", "one"].includes(value) ? value : "off"; this._save(); break;
       default: return;
     }
     this._renderInfo();
+    this._report();
+  }
+
+  _setVolume(v) {
+    this._volume = Math.min(1, Math.max(0, v));
+    this._muted = false;
+    if (this._gain) this._gain.gain.value = this._volume;
+    const el = this.shadowRoot.querySelector("#vol");
+    if (el) el.value = this._volume;
+    this._save();
+  }
+
+  _mute(on) {
+    this._muted = on;
+    if (this._gain) this._gain.gain.value = on ? 0 : this._volume;
+  }
+
+  // Ein SID lässt sich nicht springen: neu starten und bis zur Zeit
+  // schneller rendern (ohne Ausgabe), dann normal weiterspielen.
+  _seek(seconds) {
+    const e = this._engine;
+    if (!e || !this._queue[this._index] || !(seconds >= 0)) return;
+    const was = this._playing;
+    this._playing = false;
+    e.start(this._song - 1);
+    const buf = new Float32Array(4096);
+    let left = Math.floor(seconds * e.sampleRate);
+    while (left > 0) { const n = Math.min(left, buf.length); e.render(buf, n); left -= n; }
+    this._playing = was;
+    this._renderInfo();
+    this._report();
+  }
+
+  // "library/Ordner/x.sid" aus play_media: abspielen, einreihen oder als Nächstes.
+  async _playMedia(v) {
+    if (!v || !v.path) return;
+    const name = v.path.split("/").pop();
+    const item = { source: v.source, path: v.path, name, song: 1, songs: 1, length: null };
+    if (v.enqueue === "add") { this._queue.push(item); this._renderQueue(); }
+    else if (v.enqueue === "next") { this._queue.splice(this._index + 1, 0, item); this._renderQueue(); }
+    else {
+      if (v.enqueue === "replace") { this._queue = [item]; this._index = -1; }
+      else { this._queue.splice(this._index + 1, 0, item); }
+      await this._playIndex(v.enqueue === "replace" ? 0 : this._index + 1);
+    }
     this._report();
   }
 
@@ -240,6 +293,9 @@ class UltimateControlSidPlayer extends HTMLElement {
       volume: this._volume, index: this._index, count: this._queue.length,
       tune: item ? this._song : null, tunes: item ? this._songs : null,
       path: item ? item.path : null, shuffle: this._shuffle, repeat: this._repeat,
+      muted: !!this._muted, model: e ? String(this._model === "auto" ? "auto" : this._model) : "auto",
+      source: this._source, released: item && e ? (e.info() || null) : null,
+      folder: this._path || null,
     };
     this._hass.connection.sendMessagePromise(msg).catch(() => {});
   }
@@ -298,7 +354,7 @@ class UltimateControlSidPlayer extends HTMLElement {
       const mod = await this._loadEngine();
       this._engine = mod.createSidEngine(this._ctx.sampleRate);
       this._gain = this._ctx.createGain();
-      this._gain.gain.value = this._volume;
+      this._gain.gain.value = this._muted ? 0 : this._volume;
       this._gain.connect(this._ctx.destination);
       this._node = this._ctx.createScriptProcessor(4096, 0, 1);
       this._node.onaudioprocess = (e) => {
@@ -381,13 +437,14 @@ class UltimateControlSidPlayer extends HTMLElement {
 
   _next(auto = false) {
     if (!this._queue.length) return;
+    if (auto && this._repeat === "one") { this._playIndex(this._index, this._song); return; }
     if (this._song < this._songs && !this._shuffle && auto === "tune") { this._playIndex(this._index, this._song + 1); return; }
     let i;
     if (this._shuffle && this._queue.length > 1) {
       do { i = Math.floor(Math.random() * this._queue.length); } while (i === this._index);
     } else i = this._index + 1;
     if (i >= this._queue.length) {
-      if (this._repeat) i = 0;
+      if (this._repeat === "all") i = 0;
       else { this._playing = false; this._renderInfo(); return; }
     }
     this._playIndex(i);
@@ -449,7 +506,7 @@ class UltimateControlSidPlayer extends HTMLElement {
     $("#next").onclick = () => this._next();
     $("#prev").onclick = () => this._prev();
     $("#shuf").onclick = () => { this._shuffle = !this._shuffle; this._save(); this._renderInfo(); };
-    $("#rep").onclick = () => { this._repeat = !this._repeat; this._save(); this._renderInfo(); };
+    $("#rep").onclick = () => { this._repeat = { off: "all", all: "one", one: "off" }[this._repeat] || "all"; this._save(); this._renderInfo(); };
     $("#vol").value = this._volume;
     $("#vol").oninput = (e) => {
       this._volume = Number(e.target.value);
@@ -545,7 +602,8 @@ class UltimateControlSidPlayer extends HTMLElement {
     }
     $("#play").textContent = this._playing ? "⏸" : "▶";
     $("#shuf").classList.toggle("on", this._shuffle);
-    $("#rep").classList.toggle("on", this._repeat);
+    $("#rep").classList.toggle("on", this._repeat !== "off");
+    $("#rep").textContent = this._repeat === "one" ? "🔂" : "🔁";
     $("#st").textContent = this._name ? `${this._name} · Ton im Browser` : "";
     const key = `${this._engine && item ? (this._playing ? "playing" : "paused") : "idle"}|${this._index}|${this._song}|${this._shuffle}|${this._repeat}|${this._volume}`;
     if (key !== this._lastKey) this._report();

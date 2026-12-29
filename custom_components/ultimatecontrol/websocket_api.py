@@ -425,7 +425,12 @@ def ws_player_subscribe(
         vol.Optional("tunes"): object,
         vol.Optional("path"): object,
         vol.Optional("shuffle"): bool,
-        vol.Optional("repeat"): bool,
+        vol.Optional("repeat"): object,
+        vol.Optional("muted"): bool,
+        vol.Optional("model"): object,
+        vol.Optional("source"): object,
+        vol.Optional("released"): object,
+        vol.Optional("folder"): object,
     }
 )
 @callback
@@ -1371,7 +1376,10 @@ def _play_queue_item(runtime: UltimateControlRuntimeData):
         await api.async_upload_and_play_sid(
             data, song, ssl_payload_for(data, runtime.songlengths)
         )
+        from .songlengths import sid_header_text
+
         runtime.last_played = {
+            **sid_header_text(data),
             "name": path.name,
             "path": item.path,
             "source": item.source,

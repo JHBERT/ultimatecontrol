@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -125,6 +126,10 @@ class QueuePlayer:
         self._start_song = start_song_of
         self.state = QueueState()
         self._generation = 0
+        # Play order: random instead of the next one, and what happens at the
+        # end ("off", "all" = start again, "one" = repeat the tune).
+        self.shuffle = False
+        self.repeat = "off"
 
     # ------------------------------------------------------------------
     # queries
@@ -163,14 +168,29 @@ class QueuePlayer:
         await self._play_current()
         return self.state
 
-    async def next(self) -> QueueState:
-        """Skip to the next tune; ends the queue after the last one."""
+    async def next(self, auto: bool = False) -> QueueState:
+        """Skip to the next tune; ends the queue after the last one.
+
+        ``auto`` is the timer running out: with repeat "one" that replays the
+        tune, while a skip by the user always moves on.
+        """
         if not self.state.items:
             return self.state
-        if self.state.index + 1 >= len(self.state.items):
-            self.stop()
+        count = len(self.state.items)
+        if auto and self.repeat == "one":
+            await self._play_current()
             return self.state
-        self.state.index += 1
+        if self.shuffle and count > 1:
+            choices = [i for i in range(count) if i != self.state.index]
+            self.state.index = random.choice(choices)
+        elif self.state.index + 1 >= count:
+            if self.repeat == "all":
+                self.state.index = 0
+            else:
+                self.stop()
+                return self.state
+        else:
+            self.state.index += 1
         await self._play_current()
         return self.state
 
@@ -252,7 +272,7 @@ class QueuePlayer:
             return
         self.state.task = None
         try:
-            await self.next()
+            await self.next(auto=True)
         except Exception:  # noqa: BLE001 - a device that is gone ends the queue
             _LOGGER.warning("Queue stopped: the device did not accept the next tune")
             self.state.playing = False

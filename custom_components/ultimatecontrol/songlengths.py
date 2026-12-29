@@ -218,3 +218,18 @@ def ssl_payload_for(sid_bytes: bytes, database: SongLengthsDatabase) -> bytes | 
     if not lengths:
         return None
     return build_ssl_payload(lengths, count_subtunes(sid_bytes))
+
+
+def sid_header_text(sid_bytes: bytes) -> dict[str, str]:
+    """Return title, author and released of a PSID/RSID header ("" if unknown).
+
+    The three fields are 32 bytes each, at offsets 0x16, 0x36 and 0x56.
+    """
+    if len(sid_bytes) < 0x76 or sid_bytes[:4] not in (b"PSID", b"RSID"):
+        return {"title": "", "author": "", "released": ""}
+
+    def field(start: int) -> str:
+        raw = sid_bytes[start : start + 32].split(b"\0", 1)[0]
+        return raw.decode("latin-1").strip()
+
+    return {"title": field(0x16), "author": field(0x36), "released": field(0x56)}

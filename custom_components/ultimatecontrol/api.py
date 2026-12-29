@@ -593,6 +593,32 @@ class UltimateApi:
         """Resume a paused machine."""
         await self._request("PUT", "/v1/machine:resume")
 
+    async def async_get_config_item(self, category: str, item: str) -> dict[str, Any]:
+        """Return one setting: ``{"current": ..., "values": [...]}``."""
+        from urllib.parse import quote
+
+        payload = await self._request(
+            "GET", f"/v1/configs/{quote(category)}/{quote(item)}"
+        )
+        return ((payload.get(category) or {}).get(item)) or {}
+
+    async def async_get_config_category(self, category: str) -> dict[str, Any]:
+        """Return all settings of one category as ``{name: value}``."""
+        from urllib.parse import quote
+
+        payload = await self._request("GET", f"/v1/configs/{quote(category)}")
+        return payload.get(category) or {}
+
+    async def async_set_config(self, category: str, item: str, value: Any) -> None:
+        """Change one setting (volatile: it is not written to flash)."""
+        from urllib.parse import quote
+
+        await self._request(
+            "PUT",
+            f"/v1/configs/{quote(category)}/{quote(item)}",
+            params={"value": str(value)},
+        )
+
     async def async_test_connection(self) -> dict[str, Any]:
         """Fetch /v1/info and make sure it looks like an Ultimate device."""
         info = await self.async_get_info()

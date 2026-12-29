@@ -981,6 +981,58 @@ class UltimateControlPanel extends HTMLElement {
     await this._ws("queue_action", { action });
   }
 
+  // ---- Medien-Player-Eigenschaften der Entität (Lautstärke, Stumm, Shuffle ...).
+  // Angezeigt wird nur, was die Entität laut supported_features kann; die
+  // Befehle gehen über media_player.* – wie bei Fernbedienung und Automation.
+  _mpEntity() {
+    const dev = (this._devices || []).find((d) => d.entry_id === this._entryId);
+    const id = dev && dev.entity_id;
+    const st = id && this._hass && this._hass.states ? this._hass.states[id] : null;
+    return st ? { id, st, a: st.attributes || {}, f: Number((st.attributes || {}).supported_features || 0) } : null;
+  }
+
+  _mpControls() {
+    const m = this._mpEntity();
+    if (!m) return "";
+    const can = (bit) => (m.f & bit) !== 0;
+    const parts = [];
+    if (can(8)) parts.push(`<button data-mp="mute" title="Stumm">${m.a.is_volume_muted ? "🔇" : "🔊"}</button>`);
+    if (can(4)) {
+      const v = m.a.volume_level == null ? 0 : m.a.volume_level;
+      parts.push(`<input type="range" data-mp="volume" min="0" max="1" step="0.05" value="${v}" style="width:7em" title="Lautstärke">`);
+    }
+    if (can(32768)) parts.push(`<button data-mp="shuffle" class="${m.a.shuffle ? "primary" : ""}" title="Zufällig">🔀</button>`);
+    if (can(262144)) parts.push(`<button data-mp="repeat" class="${m.a.repeat && m.a.repeat !== "off" ? "primary" : ""}" title="Wiederholen: ${this._esc(m.a.repeat || "off")}">${m.a.repeat === "one" ? "🔂" : "🔁"}</button>`);
+    if (can(65536) && (m.a.sound_mode_list || []).length) {
+      const opts = m.a.sound_mode_list.map((o) => `<option ${o === m.a.sound_mode ? "selected" : ""}>${this._esc(o)}</option>`).join("");
+      parts.push(`<select data-mp="sound_mode" title="Soundmodus / Filterkurve">${opts}</select>`);
+    }
+    if (can(8192)) parts.push(`<button data-mp="clear" title="Warteschlange leeren">🗑</button>`);
+    return parts.length ? `<div class="btns" style="margin-top:.5em;align-items:center">${parts.join("")}</div>` : "";
+  }
+
+  _mpBind(root) {
+    root.querySelectorAll("[data-mp]").forEach((el) => {
+      const m = () => this._mpEntity();
+      const call = (svc, data) => {
+        const e = m();
+        if (e) this._hass.callService("media_player", svc, data || {}, { entity_id: e.id }).catch((err) => { this._error = err.message || String(err); });
+      };
+      const kind = el.dataset.mp;
+      const run = () => {
+        const e = m();
+        if (!e) return;
+        if (kind === "mute") call("volume_mute", { is_volume_muted: !e.a.is_volume_muted });
+        else if (kind === "volume") call("volume_set", { volume_level: Number(el.value) });
+        else if (kind === "shuffle") call("shuffle_set", { shuffle: !e.a.shuffle });
+        else if (kind === "repeat") call("repeat_set", { repeat: { off: "all", all: "one", one: "off" }[e.a.repeat || "off"] });
+        else if (kind === "sound_mode") call("select_sound_mode", { sound_mode: el.value });
+        else if (kind === "clear") call("clear_playlist");
+      };
+      el.addEventListener(el.tagName === "INPUT" || el.tagName === "SELECT" ? "change" : "click", run);
+    });
+  }
+
   async _queueAction(action) {
 
     if (this._queueBusy) return;
@@ -3083,6 +3135,7 @@ class UltimateControlPanel extends HTMLElement {
         <button id="qStop" title="Warteschlange beenden">⏹</button>
 
       </div>
+      ${this._mpControls()}
 
     </div>`;
 
@@ -4525,6 +4578,8 @@ class UltimateControlPanel extends HTMLElement {
     const qNext = root.querySelector("#qNext");
 
     if (qNext) qNext.addEventListener("click", () => this._queueAction("next"));
+
+    this._mpBind(root);
 
     const qStop = root.querySelector("#qStop");
 
