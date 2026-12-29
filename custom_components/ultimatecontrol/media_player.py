@@ -66,6 +66,22 @@ _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 1
 
+REAL_FEATURES = (
+    MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.BROWSE_MEDIA
+    | MediaPlayerEntityFeature.SELECT_SOURCE
+    | MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.STOP
+    | MediaPlayerEntityFeature.PAUSE
+    | MediaPlayerEntityFeature.TURN_ON
+    | MediaPlayerEntityFeature.TURN_OFF
+    | MediaPlayerEntityFeature.NEXT_TRACK
+    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    | MediaPlayerEntityFeature.CLEAR_PLAYLIST
+    | MediaPlayerEntityFeature.SHUFFLE_SET
+    | MediaPlayerEntityFeature.REPEAT_SET
+)
+
 # The four SID outputs of the Ultimate's audio mixer (REST: /v1/configs).
 MIXER = "Audio Mixer"
 MIXER_ITEMS = ("Vol UltiSid 1", "Vol UltiSid 2", "Vol Socket 1", "Vol Socket 2")
@@ -141,21 +157,7 @@ class UltimateMediaPlayer(MediaPlayerEntity):
 
     _attr_has_entity_name = False
     _attr_should_poll = False
-    _attr_supported_features = (
-        MediaPlayerEntityFeature.PLAY_MEDIA
-        | MediaPlayerEntityFeature.BROWSE_MEDIA
-        | MediaPlayerEntityFeature.SELECT_SOURCE
-        | MediaPlayerEntityFeature.PLAY
-        | MediaPlayerEntityFeature.STOP
-        | MediaPlayerEntityFeature.PAUSE
-        | MediaPlayerEntityFeature.TURN_ON
-        | MediaPlayerEntityFeature.TURN_OFF
-        | MediaPlayerEntityFeature.NEXT_TRACK
-        | MediaPlayerEntityFeature.PREVIOUS_TRACK
-        | MediaPlayerEntityFeature.CLEAR_PLAYLIST
-        | MediaPlayerEntityFeature.SHUFFLE_SET
-        | MediaPlayerEntityFeature.REPEAT_SET
-    )
+    _base_features = REAL_FEATURES
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
     _attr_source_list = ["SID", "Program", "Disk image"]
     _attr_media_content_type = None
@@ -204,7 +206,7 @@ class UltimateMediaPlayer(MediaPlayerEntity):
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Offer volume and sound mode only when the device has a mixer/filter."""
-        features = type(self)._attr_supported_features
+        features = self._base_features
         if self._mixer_values:
             features |= (
                 MediaPlayerEntityFeature.VOLUME_SET
@@ -249,14 +251,16 @@ class UltimateMediaPlayer(MediaPlayerEntity):
                 self._muted = bool(current) and all(c.strip() == "OFF" for c in current)
                 known = [x for x in levels if x is not None]
                 self._volume = max(known) if known else None
-        except UltimateApiError:
+        except Exception as err:  # noqa: BLE001 - a missing mixer must never block the entity
+            _LOGGER.debug("No audio mixer readable: %s", err)
             self._mixer_values = None
             self._volume = self._muted = None
         try:
             item = await api.async_get_config_item(FILTER, FILTER_ITEMS[0])
             self._filter_values = list(item.get("values") or []) or None
             self._sound_mode = item.get("current") if self._filter_values else None
-        except UltimateApiError:
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("No UltiSID filter readable: %s", err)
             self._filter_values = None
             self._sound_mode = None
         self._mixer_checked = time.monotonic()
