@@ -55,9 +55,9 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.13.0"
-DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.13.0"
-PLAYER_URL = "/ultimatecontrol_panel/ultimatecontrol-sidplayer.js?version=1.13.0"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.14.0"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.14.0"
+PLAYER_URL = "/ultimatecontrol_panel/ultimatecontrol-sidplayer.js?version=1.14.0"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
@@ -191,6 +191,7 @@ async def _async_setup_sid_player(
     lovelace.async_ensure_resource(hass, PANEL_URL)
     lovelace.async_ensure_resource(hass, DECK_URL)
     lovelace.async_ensure_resource(hass, PLAYER_URL)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
@@ -200,7 +201,7 @@ async def async_unload_entry(
     """Unload a config entry."""
     runtime = entry.runtime_data
     if entry.data.get(CONF_DEVICE_TYPE) == TYPE_SID_PLAYER:
-        return True
+        return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if runtime is not None and runtime.queue is not None:
         runtime.queue.cancel()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

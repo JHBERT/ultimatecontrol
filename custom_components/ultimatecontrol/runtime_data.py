@@ -33,6 +33,11 @@ class UltimateControlRuntimeData:
     queue: Any = None
     # Callbacks that fire when the queue moves on, so the dashboard follows.
     queue_listeners: list[Any] = field(default_factory=list)
+    # Virtual SID player only: what the open card last reported (state, title,
+    # position ...) and the cards that listen for remote commands.
+    remote: dict[str, Any] = field(default_factory=dict)
+    remote_subscribers: list[Any] = field(default_factory=list)
+    remote_listeners: list[Any] = field(default_factory=list)
     # Saved playlists (playlist.py); created on first use.
     playlists: Any = None
     # Folder under the library that gets a flat copy of every favourite;

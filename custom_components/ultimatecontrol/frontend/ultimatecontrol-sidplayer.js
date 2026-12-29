@@ -139,11 +139,15 @@ class UltimateControlSidPlayer extends HTMLElement {
   disconnectedCallback() {
     cancelAnimationFrame(this._raf);
     this._raf = 0;
+    clearInterval(this._reportTimer);
+    if (this._unsub) Promise.resolve(this._unsub).then((u) => u && u()).catch(() => {});
+    this._unsub = null;
     this._teardownAudio();
   }
 
   connectedCallback() {
     if (this._rendered && !this._raf) this._loop();
+    if (this._rendered && this._entryId && !this._unsub) this._connectRemote();
   }
 
   _save() {
@@ -170,10 +174,74 @@ class UltimateControlSidPlayer extends HTMLElement {
       this._entryId = dev.entry_id;
       this._name = dev.name || dev.title || "SID Player";
       this._render();
+      this._connectRemote();
       await this._browse("");
     } catch (err) {
       this._say(`Start fehlgeschlagen: ${err.message || err.code || err}`, true);
     }
+  }
+
+  // ------------------------------------- Fernsteuerung über die Entität
+  // Die media_player-Entität des Geräts schickt Play/Pause/Weiter/... an jede
+  // offene Karte; die Karte meldet Zustand und Titel zurück. So lässt sich der
+  // Player mit Automationen, Fernbedienungen und Sprachassistenten steuern.
+  async _connectRemote() {
+    try {
+      if (this._unsub) { try { (await this._unsub)(); } catch (e) { /* ignore */ } }
+      this._unsub = this._hass.connection.subscribeMessage(
+        (ev) => this._remote(ev.command, ev.value),
+        { type: `${DOMAIN}/player_subscribe`, entry_id: this._entryId });
+      await this._unsub;
+      this._report();
+      clearInterval(this._reportTimer);
+      this._reportTimer = setInterval(() => this._report(), 10000);
+    } catch (err) {
+      this._say(`Fernsteuerung nicht verfügbar: ${err.message || err.code || err}`, true);
+    }
+  }
+
+  _remote(command, value) {
+    switch (command) {
+      case "play":
+        if (this._engine && this._queue[this._index]) { this._playing = true; this._ensureAudio(); }
+        else if (this._queue.length) this._playIndex(Math.max(0, this._index));
+        break;
+      case "pause": this._playing = false; break;
+      case "stop": this._stop(); break;
+      case "next": this._next(); break;
+      case "previous": this._prev(); break;
+      case "volume":
+        this._volume = Math.min(1, Math.max(0, Number(value)));
+        if (this._gain) this._gain.gain.value = this._volume;
+        { const v = this.shadowRoot.querySelector("#vol"); if (v) v.value = this._volume; }
+        this._save();
+        break;
+      case "shuffle": this._shuffle = !!value; this._save(); break;
+      case "repeat": this._repeat = !!value; this._save(); break;
+      default: return;
+    }
+    this._renderInfo();
+    this._report();
+  }
+
+  _report() {
+    if (!this._hass || !this._entryId) return;
+    const e = this._engine;
+    const item = this._queue[this._index];
+    const state = !e || !item ? "idle" : this._playing ? "playing" : "paused";
+    const key = `${state}|${this._index}|${this._song}|${this._shuffle}|${this._repeat}|${this._volume}`;
+    this._lastKey = key;
+    const msg = {
+      type: `${DOMAIN}/player_report`, entry_id: this._entryId, state,
+      title: item && e ? (e.title() || item.name) : null,
+      artist: item && e ? e.author() : null,
+      position: e && item ? e.playtime() : null,
+      duration: item ? this._length : null,
+      volume: this._volume, index: this._index, count: this._queue.length,
+      tune: item ? this._song : null, tunes: item ? this._songs : null,
+      path: item ? item.path : null, shuffle: this._shuffle, repeat: this._repeat,
+    };
+    this._hass.connection.sendMessagePromise(msg).catch(() => {});
   }
 
   _say(text, error = false) {
@@ -479,6 +547,8 @@ class UltimateControlSidPlayer extends HTMLElement {
     $("#shuf").classList.toggle("on", this._shuffle);
     $("#rep").classList.toggle("on", this._repeat);
     $("#st").textContent = this._name ? `${this._name} · Ton im Browser` : "";
+    const key = `${this._engine && item ? (this._playing ? "playing" : "paused") : "idle"}|${this._index}|${this._song}|${this._shuffle}|${this._repeat}|${this._volume}`;
+    if (key !== this._lastKey) this._report();
   }
 
   _loop() {

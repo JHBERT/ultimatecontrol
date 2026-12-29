@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -218,6 +219,8 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_browse)
     websocket_api.async_register_command(hass, ws_inspect)
     websocket_api.async_register_command(hass, ws_sid_data)
+    websocket_api.async_register_command(hass, ws_player_subscribe)
+    websocket_api.async_register_command(hass, ws_player_report)
     websocket_api.async_register_command(hass, ws_favorite_add)
     websocket_api.async_register_command(hass, ws_favorite_remove)
     websocket_api.async_register_command(hass, ws_import)
@@ -346,6 +349,82 @@ async def ws_inspect(
 
 
 MAX_SID_BYTES = 512 * 1024
+REMOTE_STALE_SECONDS = 45
+
+
+def send_remote_command(runtime: UltimateControlRuntimeData, command: str, value: Any = None) -> None:
+    """Hand a command of the media player entity to the open SID player card."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    now = time.time()
+    if not runtime.remote_subscribers or now - runtime.remote.get("at", 0) > REMOTE_STALE_SECONDS:
+        raise HomeAssistantError(
+            "No SID player card is open: the virtual player plays in a browser. "
+            "Open the dashboard with the SID player card first."
+        )
+    for send in list(runtime.remote_subscribers):
+        send(command, value)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/player_subscribe", vol.Required("entry_id"): str}
+)
+@callback
+def ws_player_subscribe(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Let a SID player card receive the commands of its media player entity."""
+    runtime = _runtime(hass, msg["entry_id"])
+
+    def forward(command: str, value: Any) -> None:
+        connection.send_message(
+            websocket_api.event_message(msg["id"], {"command": command, "value": value})
+        )
+
+    runtime.remote_subscribers.append(forward)
+
+    @callback
+    def unsubscribe() -> None:
+        if forward in runtime.remote_subscribers:
+            runtime.remote_subscribers.remove(forward)
+        for listener in list(runtime.remote_listeners):
+            listener()
+
+    connection.subscriptions[msg["id"]] = unsubscribe
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/player_report",
+        vol.Required("entry_id"): str,
+        vol.Required("state"): vol.In(["playing", "paused", "idle"]),
+        vol.Optional("title"): object,
+        vol.Optional("artist"): object,
+        vol.Optional("position"): object,
+        vol.Optional("duration"): object,
+        vol.Optional("volume"): object,
+        vol.Optional("index"): int,
+        vol.Optional("count"): int,
+        vol.Optional("tune"): object,
+        vol.Optional("tunes"): object,
+        vol.Optional("path"): object,
+        vol.Optional("shuffle"): bool,
+        vol.Optional("repeat"): bool,
+    }
+)
+@callback
+def ws_player_report(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Take the state the SID player card reports for the media player entity."""
+    runtime = _runtime(hass, msg["entry_id"])
+    report = {k: v for k, v in msg.items() if k not in ("id", "type", "entry_id")}
+    report["at"] = time.time()
+    runtime.remote = report
+    for listener in list(runtime.remote_listeners):
+        listener()
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command(

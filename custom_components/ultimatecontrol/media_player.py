@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
@@ -19,6 +21,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    RepeatMode,
 )
 from homeassistant.components.media_source import (
     MediaSourceItem,
@@ -28,6 +31,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .api import (
@@ -43,9 +47,10 @@ from .const import (
     SID_EXTENSIONS,
     SONG_SEPARATOR,
 )
-from .device_type import DEVICE_TYPE_LABELS, resolve_device_type
+from .device_type import DEVICE_TYPE_LABELS, TYPE_SID_PLAYER, resolve_device_type
 from .runtime_data import UltimateControlConfigEntry, UltimateControlRuntimeData
 from .songlengths import ssl_payload_for
+from .websocket_api import REMOTE_STALE_SECONDS, notify_queue, send_remote_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,6 +96,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the media player."""
+    if entry.data.get(CONF_DEVICE_TYPE) == TYPE_SID_PLAYER:
+        async_add_entities([SidPlayerEntity(entry.runtime_data, entry)])
+        return
     async_add_entities([UltimateMediaPlayer(entry.runtime_data, entry)])
 
 
@@ -108,6 +116,8 @@ class UltimateMediaPlayer(MediaPlayerEntity):
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.TURN_ON
         | MediaPlayerEntityFeature.TURN_OFF
+        | MediaPlayerEntityFeature.NEXT_TRACK
+        | MediaPlayerEntityFeature.PREVIOUS_TRACK
     )
     _attr_source_list = ["SID", "Program", "Disk image"]
     _attr_media_content_type = None
@@ -133,7 +143,34 @@ class UltimateMediaPlayer(MediaPlayerEntity):
             self._runtime.coordinator.async_add_listener(self._handle_coordinator)
         )
         self.async_on_remove(self._cancel_stop_timer)
+        # The folder queue moves on by itself: follow it so the entity shows
+        # the tune that is playing.
+        self._runtime.queue_listeners.append(self._queue_moved)
+        self.async_on_remove(
+            lambda: self._runtime.queue_listeners.remove(self._queue_moved)
+            if self._queue_moved in self._runtime.queue_listeners
+            else None
+        )
         self._handle_coordinator()
+
+    @callback
+    def _queue_moved(self) -> None:
+        """Take over state and title when the queue plays or advances."""
+        queue = getattr(self._runtime, "queue", None)
+        item = queue.current if queue is not None else None
+        if item is not None and queue.state.playing:
+            self._cancel_stop_timer()
+            self._current_path = item.path
+            self._current_song = item.song
+            self._attr_media_content_type = MediaType.MUSIC
+            self._attr_media_duration = int(item.length) if item.length else None
+            self._attr_state = MediaPlayerState.PLAYING
+            self._attr_media_position = 0
+            self._attr_media_position_updated_at = dt_util.utcnow()
+        elif queue is not None and not queue.state.playing and self._attr_state == MediaPlayerState.PLAYING and queue.state.items:
+            self._attr_state = MediaPlayerState.PAUSED
+        if self.hass is not None:
+            self.async_write_ha_state()
 
     @callback
     def _handle_coordinator(self) -> None:
@@ -172,6 +209,11 @@ class UltimateMediaPlayer(MediaPlayerEntity):
             "current_media": self._current_path,
             "song_number": self._current_song,
         }
+        queue = getattr(self._runtime, "queue", None)
+        if queue is not None and queue.state.items:
+            attributes["queue_position"] = queue.state.index + 1
+            attributes["queue_length"] = len(queue.state.items)
+            attributes["queue_title"] = queue.state.title
         if info.get("hostname"):
             attributes["device_hostname"] = info["hostname"]
         if info.get("core_version"):
@@ -184,6 +226,12 @@ class UltimateMediaPlayer(MediaPlayerEntity):
         if not self._current_path:
             return None
         return PurePosixPath(self._current_path).name
+
+    @property
+    def media_playlist(self) -> str | None:
+        """Return the folder the queue came from."""
+        queue = getattr(self._runtime, "queue", None)
+        return (queue.state.title or None) if queue is not None else None
 
     # ------------------------------------------------------------------
     # commands
@@ -248,8 +296,30 @@ class UltimateMediaPlayer(MediaPlayerEntity):
                 "Supported: SID, PRG, CRT, D64, D71, D81, G64, G71."
             )
 
+    async def async_media_next_track(self) -> None:
+        """Play the next tune of the queue."""
+        await self._async_queue_step("next")
+
+    async def async_media_previous_track(self) -> None:
+        """Play the previous tune of the queue."""
+        await self._async_queue_step("previous")
+
+    async def _async_queue_step(self, which: str) -> None:
+        """Step the folder queue the dashboard started."""
+        queue = getattr(self._runtime, "queue", None)
+        if queue is None or not queue.state.items:
+            raise HomeAssistantError(
+                "There is no queue: start a folder or playlist in the dashboard first."
+            )
+        self._cancel_stop_timer()
+        await self._async_call(getattr(queue, which)())
+        notify_queue(self._runtime)
+
     async def async_media_stop(self) -> None:
         """Stop a running SID by resetting the C64."""
+        queue = getattr(self._runtime, "queue", None)
+        if queue is not None:
+            queue.stop()
         self._cancel_stop_timer()
         await self._async_call(self._runtime.api.async_reset())
         self._set_state(MediaPlayerState.IDLE, None)
@@ -257,12 +327,24 @@ class UltimateMediaPlayer(MediaPlayerEntity):
     async def async_media_pause(self) -> None:
         """Pause the machine (freezes the CPU)."""
         await self._async_call(self._runtime.api.async_pause())
+        queue = getattr(self._runtime, "queue", None)
+        if queue is not None:
+            # A frozen machine must not get the next tune from the timer.
+            queue.cancel()
+            queue.state.playing = False
+            queue.state.remaining = None
         self._set_state(MediaPlayerState.PAUSED, self._current_path)
 
     async def async_media_play(self) -> None:
         """Resume a paused machine, or replay the last SID."""
         if self._attr_state == MediaPlayerState.PAUSED:
             await self._async_call(self._runtime.api.async_resume())
+            queue = getattr(self._runtime, "queue", None)
+            if queue is not None and queue.state.items and queue.current is not None:
+                # Same as the dashboard: continue the queue from this tune.
+                await self._async_call(queue.start())
+                notify_queue(self._runtime)
+                return
             self._set_state(MediaPlayerState.PLAYING, self._current_path)
             return
         if self._current_path and _suffix(self._current_path) in SID_EXTENSIONS:
@@ -374,3 +456,171 @@ class UltimateMediaPlayer(MediaPlayerEntity):
             raise HomeAssistantError(str(err)) from err
         except UltimateApiError as err:
             raise HomeAssistantError(str(err)) from err
+
+
+class SidPlayerEntity(MediaPlayerEntity):
+    """The virtual SID player: the card in an open browser does the playing.
+
+    Home Assistant cannot make sound itself, so this entity is the remote
+    control of the card: play, pause, next, volume ... are sent to every open
+    SID player card, and the card reports what it plays. With no card open
+    the entity is idle and a command says so.
+    """
+
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_supported_features = (
+        MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.STOP
+        | MediaPlayerEntityFeature.NEXT_TRACK
+        | MediaPlayerEntityFeature.PREVIOUS_TRACK
+        | MediaPlayerEntityFeature.VOLUME_SET
+        | MediaPlayerEntityFeature.SHUFFLE_SET
+        | MediaPlayerEntityFeature.REPEAT_SET
+    )
+    _attr_media_content_type = MediaType.MUSIC
+
+    def __init__(
+        self, runtime: UltimateControlRuntimeData, entry: UltimateControlConfigEntry
+    ) -> None:
+        """Initialise the entity."""
+        self._runtime = runtime
+        self._entry = entry
+        self._attr_name = entry.title
+        self._attr_unique_id = f"{entry.entry_id}_media_player"
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the card's reports; age them out when the card goes away."""
+        self._runtime.remote_listeners.append(self._changed)
+        self.async_on_remove(lambda: self._runtime.remote_listeners.remove(self._changed))
+        self.async_on_remove(
+            async_track_time_interval(self.hass, self._tick, timedelta(seconds=15))
+        )
+
+    @callback
+    def _changed(self) -> None:
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+    @callback
+    def _tick(self, _now: Any) -> None:
+        """Re-evaluate staleness: a closed tab must not stay 'playing'."""
+        self.async_write_ha_state()
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return the device the config flow registered."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._entry.entry_id)},
+            name=self._entry.title,
+            manufacturer=MANUFACTURER,
+            model="SID Player (virtual)",
+        )
+
+    @property
+    def _report(self) -> dict[str, Any]:
+        report = self._runtime.remote
+        if not report or time.time() - report.get("at", 0) > REMOTE_STALE_SECONDS:
+            return {}
+        return report
+
+    @property
+    def state(self) -> MediaPlayerState:
+        """Return what the card reported, idle when no card is open."""
+        return {
+            "playing": MediaPlayerState.PLAYING,
+            "paused": MediaPlayerState.PAUSED,
+        }.get(self._report.get("state"), MediaPlayerState.IDLE)
+
+    @property
+    def media_title(self) -> str | None:
+        """Return the title of the tune the card plays."""
+        return self._report.get("title")
+
+    @property
+    def media_artist(self) -> str | None:
+        """Return the author of the tune."""
+        return self._report.get("artist")
+
+    @property
+    def media_duration(self) -> int | None:
+        """Return the length of the tune in seconds."""
+        value = self._report.get("duration")
+        return int(value) if value else None
+
+    @property
+    def media_position(self) -> int | None:
+        """Return the playing position in seconds."""
+        value = self._report.get("position")
+        return int(value) if value is not None and self._report else None
+
+    @property
+    def media_position_updated_at(self):
+        """Return when the card reported the position."""
+        return dt_util.utc_from_timestamp(self._report["at"]) if self._report else None
+
+    @property
+    def volume_level(self) -> float | None:
+        """Return the card's volume."""
+        return self._report.get("volume")
+
+    @property
+    def shuffle(self) -> bool | None:
+        """Return whether the card plays the queue in random order."""
+        return self._report.get("shuffle")
+
+    @property
+    def repeat(self) -> RepeatMode | None:
+        """Return the card's repeat mode."""
+        if not self._report:
+            return None
+        return RepeatMode.ALL if self._report.get("repeat") else RepeatMode.OFF
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the queue position and the open card's state."""
+        report = self._report
+        return {
+            "card_open": bool(report),
+            "queue_position": (report.get("index", -1) + 1) if report else None,
+            "queue_length": report.get("count") if report else None,
+            "tune": report.get("tune") if report else None,
+            "tunes": report.get("tunes") if report else None,
+            "current_media": report.get("path") if report else None,
+        }
+
+    def _send(self, command: str, value: Any = None) -> None:
+        send_remote_command(self._runtime, command, value)
+
+    async def async_media_play(self) -> None:
+        """Resume or start the card's queue."""
+        self._send("play")
+
+    async def async_media_pause(self) -> None:
+        """Pause the card."""
+        self._send("pause")
+
+    async def async_media_stop(self) -> None:
+        """Stop the card."""
+        self._send("stop")
+
+    async def async_media_next_track(self) -> None:
+        """Next tune."""
+        self._send("next")
+
+    async def async_media_previous_track(self) -> None:
+        """Previous tune."""
+        self._send("previous")
+
+    async def async_set_volume_level(self, volume: float) -> None:
+        """Set the card's volume."""
+        self._send("volume", volume)
+
+    async def async_set_shuffle(self, shuffle: bool) -> None:
+        """Switch random order on or off."""
+        self._send("shuffle", bool(shuffle))
+
+    async def async_set_repeat(self, repeat: RepeatMode) -> None:
+        """Switch repeating the queue on or off."""
+        self._send("repeat", repeat != RepeatMode.OFF)
