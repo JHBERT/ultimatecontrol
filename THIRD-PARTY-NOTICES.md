@@ -117,3 +117,12 @@ und steht unter derselben Lizenz wie der Rest dieses Projekts.
 Der Ablauf der Ordner-Warteschlange mit Timer in Home Assistant, die
 Playlists, das Lesen des Haupt-Tunes aus dem SID-Kopf und die Karte sind eigene
 Entwicklung. Fehler darin gehen allein zu unseren Lasten.
+
+## jsSID 0.9.1 (SID player engine)
+
+`custom_components/ultimatecontrol/frontend/ultimatecontrol-sidengine.js` is
+derived from jsSID 0.9.1 by Hermit (Mihaly Horvath), http://hermit.sidrip.com,
+released under the "WTF" license ("do what you want with this code, but keep
+the credits"). It was changed to run without Web Audio/XHR and exposes register
+and envelope state to the card. The card's look is an own design inspired by
+ngSid; no ngSid or libsidplayfp code is used.

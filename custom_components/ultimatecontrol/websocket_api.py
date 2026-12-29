@@ -29,7 +29,7 @@ from .api import UltimateApiError, UltimateConnectionError
 from .csdb import FRONT_URL
 from .const import CONF_DEVICE_TYPE, CONF_FAVORITES_COPY, CONF_FAVORITES_FOLDER, CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN
 from .library import SidLibrary, SidLibraryError
-from .device_type import capabilities_for, resolve_device_type
+from .device_type import TYPE_SID_PLAYER, capabilities_for, resolve_device_type
 from .runtime_data import UltimateControlRuntimeData
 from .songlengths import count_subtunes, ssl_payload_for, start_song
 
@@ -67,7 +67,11 @@ def _runtime(hass: HomeAssistant, entry_id: str) -> UltimateControlRuntimeData:
 
 def entry_ids(hass: HomeAssistant) -> list[str]:
     """Return the config entry ids of all configured devices."""
-    return [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)]
+    return [
+        entry.entry_id
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.data.get(CONF_DEVICE_TYPE) != TYPE_SID_PLAYER
+    ]
 
 
 def _library(runtime: UltimateControlRuntimeData) -> SidLibrary:
@@ -103,7 +107,14 @@ def _device_name(registry: Any, entry_id: str) -> str:
     return device.name_by_user or device.name or ""
 
 
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/devices"})
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/devices",
+        # The SID player card asks for the virtual player too; the Ultimate
+        # cards must not list it as a device they could control.
+        vol.Optional("player", default=False): bool,
+    }
+)
 @websocket_api.async_response
 async def ws_devices(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -118,6 +129,9 @@ async def ws_devices(
     devices = []
     for entry in hass.config_entries.async_entries(DOMAIN):
         runtime = entry.runtime_data
+        is_player = entry.data.get(CONF_DEVICE_TYPE) == TYPE_SID_PLAYER
+        if is_player != bool(msg.get("player")):
+            continue
         device_type = resolve_device_type(
             entry.data.get("device_type"),
             (runtime.info if runtime is not None else {}) or {},
@@ -203,6 +217,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_deck_status)
     websocket_api.async_register_command(hass, ws_browse)
     websocket_api.async_register_command(hass, ws_inspect)
+    websocket_api.async_register_command(hass, ws_sid_data)
     websocket_api.async_register_command(hass, ws_favorite_add)
     websocket_api.async_register_command(hass, ws_favorite_remove)
     websocket_api.async_register_command(hass, ws_import)
@@ -327,6 +342,41 @@ async def ws_inspect(
             "md5": info.md5,
             "size": info.size,
         },
+    )
+
+
+MAX_SID_BYTES = 512 * 1024
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sid_data",
+        vol.Required("entry_id"): str,
+        vol.Optional("source", default="library"): vol.In(("library", "favorites")),
+        vol.Required("path"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_sid_data(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return a SID file's bytes (base64) so the card can play it in the browser."""
+    import base64
+
+    runtime = _runtime(hass, msg["entry_id"])
+    library = _library(runtime)
+    try:
+        path = await hass.async_add_executor_job(library.find, msg["source"], msg["path"])
+        data = await hass.async_add_executor_job(path.read_bytes)
+    except (SidLibraryError, OSError) as err:
+        connection.send_error(msg["id"], "not_found", str(err))
+        return
+    if data[:4] not in SID_MAGIC or len(data) > MAX_SID_BYTES:
+        connection.send_error(msg["id"], "not_a_sid", "Not a SID file")
+        return
+    connection.send_result(
+        msg["id"],
+        {"name": path.name, "size": len(data), "data": base64.b64encode(data).decode("ascii")},
     )
 
 

@@ -69,7 +69,7 @@ def test_every_command_accepts_entry_id():
 def test_devices_is_the_only_command_without_entry_id():
     """``devices`` lists the entries, so it cannot take one."""
     schemas = dict(_schemas())
-    assert schemas["ws_devices"] == {"type"}
+    assert schemas["ws_devices"] == {"type", "player"}
     assert "entry_id" in schemas["ws_csdb_front"]
     assert "entry_id" in schemas["ws_csdb_list"]
     assert "entry_id" in schemas["ws_csdb_release"]

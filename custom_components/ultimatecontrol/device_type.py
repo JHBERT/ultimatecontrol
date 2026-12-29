@@ -17,10 +17,15 @@ TYPE_C64_ULTIMATE = "c64_ultimate"
 
 DEVICE_TYPES = (TYPE_ULTIMATE_II_PLUS, TYPE_ULTIMATE_64, TYPE_C64_ULTIMATE)
 
+# The virtual SID player has no hardware and no address: it plays the library
+# in the browser. It is not a choice of the device-type dropdown.
+TYPE_SID_PLAYER = "sid_player"
+
 DEVICE_TYPE_LABELS = {
     TYPE_ULTIMATE_II_PLUS: "1541 Ultimate-II+ (cartridge)",
     TYPE_ULTIMATE_64: "Ultimate 64",
     TYPE_C64_ULTIMATE: "C64 Ultimate",
+    TYPE_SID_PLAYER: "SID Player (virtual)",
 }
 
 # Only expose capabilities confirmed for this project so far. The screen
@@ -30,6 +35,7 @@ CAPABILITIES: dict[str, dict[str, bool]] = {
     TYPE_ULTIMATE_II_PLUS: {"screen_mirror": False},
     TYPE_ULTIMATE_64: {"screen_mirror": False},
     TYPE_C64_ULTIMATE: {"screen_mirror": True},
+    TYPE_SID_PLAYER: {"screen_mirror": False},
 }
 
 
@@ -54,7 +60,7 @@ def resolve_device_type(stored: str | None, info: dict[str, Any] | None) -> str:
     Entries made before 1.10.1 store nothing; they are detected from the info
     and fall back to the cartridge, which was the only supported hardware.
     """
-    if stored in DEVICE_TYPES:
+    if stored in DEVICE_TYPES or stored == TYPE_SID_PLAYER:
         return stored
     return detect_device_type(info) or TYPE_ULTIMATE_II_PLUS
 

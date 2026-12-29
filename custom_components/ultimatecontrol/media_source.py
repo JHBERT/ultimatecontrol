@@ -237,6 +237,7 @@ class UltimateMediaSource(MediaSource):
         return {
             entry.entry_id: (entry.title, entry.runtime_data)
             for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
+            if entry.data.get("device_type") != "sid_player"
         }
 
     def _select_runtime(

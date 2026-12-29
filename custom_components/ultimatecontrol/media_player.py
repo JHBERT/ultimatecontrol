@@ -61,7 +61,9 @@ def _strip_device_prefix(hass: HomeAssistant, identifier: str) -> str:
     """
     prefix, separator, rest = identifier.lstrip("/").partition("/")
     if separator and prefix in {
-        entry.entry_id for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+        entry.entry_id
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+        if entry.data.get("device_type") != "sid_player"
     }:
         return rest
     return identifier

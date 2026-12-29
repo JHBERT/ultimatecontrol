@@ -20,8 +20,8 @@ type UltimateControlConfigEntry = ConfigEntry[UltimateControlRuntimeData]
 class UltimateControlRuntimeData:
     """Objects shared by the platforms of one config entry."""
 
-    api: UltimateApi
-    coordinator: DataUpdateCoordinator[dict]
+    api: UltimateApi | None
+    coordinator: DataUpdateCoordinator[dict] | None
     media_path: Path
     songlengths: SongLengthsDatabase = field(default_factory=SongLengthsDatabase)
     # The local SID library (see library.py); created on first use so a device
@@ -45,6 +45,8 @@ class UltimateControlRuntimeData:
     @property
     def info(self) -> dict:
         """Return the last known ``/v1/info`` payload."""
+        if self.coordinator is None:
+            return {}
         return self.coordinator.data or {}
 
 

@@ -14,6 +14,9 @@ CONF_FAVORITES_FOLDER = "favorites_folder"
 CONF_FAVORITES_COPY = "favorites_copy"
 # Kind of device (see device_type.py): stored in the config entry.
 CONF_DEVICE_TYPE = "device_type"
+# Unique id of the one virtual SID player (no hardware behind it).
+SID_PLAYER_UNIQUE_ID = "ultimatecontrol_virtual_sid_player"
+DEFAULT_SID_PLAYER_NAME = "SID Player"
 
 DEFAULT_PORT = 80
 DEFAULT_NAME = "Ultimate II+"

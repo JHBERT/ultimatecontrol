@@ -32,11 +32,14 @@ from .const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_DEVICE_TYPE,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    MANUFACTURER,
     SID_CACHE_DIR,
 )
+from .device_type import TYPE_SID_PLAYER
 from . import lovelace, websocket_api
 from .library import SidLibrary, SidLibraryError
 from .runtime_data import UltimateControlConfigEntry, UltimateControlRuntimeData
@@ -52,8 +55,9 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.12.0"
-DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.12.0"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.13.0"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.13.0"
+PLAYER_URL = "/ultimatecontrol_panel/ultimatecontrol-sidplayer.js?version=1.13.0"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
@@ -65,6 +69,8 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: UltimateControlConfigEntry
 ) -> bool:
     """Set up UltimateControl from a config entry."""
+    if entry.data.get(CONF_DEVICE_TYPE) == TYPE_SID_PLAYER:
+        return await _async_setup_sid_player(hass, entry)
     session = async_get_clientsession(hass)
     api = UltimateApi(
         session,
@@ -142,9 +148,49 @@ async def async_setup_entry(
     _async_register_services(hass)
     lovelace.async_ensure_resource(hass, PANEL_URL)
     lovelace.async_ensure_resource(hass, DECK_URL)
+    lovelace.async_ensure_resource(hass, PLAYER_URL)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    return True
+
+
+async def _async_setup_sid_player(
+    hass: HomeAssistant, entry: UltimateControlConfigEntry
+) -> bool:
+    """Set up the virtual SID player: the library and the cards, no hardware.
+
+    The tune is rendered in the browser of whoever opens the card, so there is
+    no address, no polling and no entity: only the library the card browses
+    and a device in "Devices & services" to carry its name.
+    """
+    from homeassistant.helpers import device_registry as dr
+
+    media_path = Path(hass.config.path(SID_CACHE_DIR))
+    songlengths = await _async_load_songlengths(hass, media_path)
+    library = SidLibrary(media_path, songlengths)
+    await hass.async_add_executor_job(library.ensure_dirs)
+    entry.runtime_data = UltimateControlRuntimeData(
+        api=None,
+        coordinator=None,
+        media_path=media_path,
+        songlengths=songlengths,
+        library=library,
+    )
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        manufacturer=MANUFACTURER,
+        model="SID Player (virtual)",
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
+    websocket_api.async_register(hass)
+    _async_serve_panel(hass)
+    _async_register_services(hass)
+    lovelace.async_ensure_resource(hass, PANEL_URL)
+    lovelace.async_ensure_resource(hass, DECK_URL)
+    lovelace.async_ensure_resource(hass, PLAYER_URL)
     return True
 
 
@@ -153,6 +199,8 @@ async def async_unload_entry(
 ) -> bool:
     """Unload a config entry."""
     runtime = entry.runtime_data
+    if entry.data.get(CONF_DEVICE_TYPE) == TYPE_SID_PLAYER:
+        return True
     if runtime is not None and runtime.queue is not None:
         runtime.queue.cancel()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -206,6 +254,32 @@ class DeckView(HomeAssistantView):
 
         return web.Response(
             body=_serve_frontend("ultimatecontrol-deck.js"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+
+_FRONTEND_FILES = {
+    "ultimatecontrol-sidplayer.js": "ultimatecontrol-sidplayer.js",
+    "ultimatecontrol-sidengine.js": "ultimatecontrol-sidengine.js",
+}
+
+
+class SidPlayerView(HomeAssistantView):
+    """Serve the SID player card and its emulator module (same rules as the panel)."""
+
+    url = "/ultimatecontrol_panel/{name:ultimatecontrol-sid(?:player|engine)\\.js}"
+    name = f"api:{DOMAIN}:sidplayer"
+    requires_auth = False
+
+    async def get(self, request, name: str):  # noqa: ANN001
+        """Return one of the player's files."""
+        from aiohttp import web
+
+        if name not in _FRONTEND_FILES:
+            return web.Response(status=404)
+        return web.Response(
+            body=_serve_frontend(_FRONTEND_FILES[name]),
             content_type="application/javascript",
             headers={"Cache-Control": "no-cache"},
         )
@@ -326,6 +400,7 @@ def _async_serve_panel(hass: HomeAssistant) -> None:
     if not hass.data.get(f"{DOMAIN}_panel_served"):
         hass.http.register_view(PanelView())
         hass.http.register_view(DeckView())
+        hass.http.register_view(SidPlayerView())
     hass.data[f"{DOMAIN}_panel_served"] = True
 
 

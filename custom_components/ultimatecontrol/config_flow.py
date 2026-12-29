@@ -34,6 +34,7 @@ from .api import (
 )
 from .device_type import (
     DEVICE_TYPES,
+    TYPE_SID_PLAYER,
     detect_device_type,
     resolve_device_type,
 )
@@ -47,6 +48,8 @@ from .const import (
     CONF_PASSWORD,
     CONF_PORT,
     DEFAULT_NAME,
+    DEFAULT_SID_PLAYER_NAME,
+    SID_PLAYER_UNIQUE_ID,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -99,6 +102,36 @@ class UltimateControlConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Offer the two kinds of entry: a real Ultimate or the virtual player."""
+        return self.async_show_menu(
+            step_id="user", menu_options=["ultimate", "sid_player"]
+        )
+
+    async def async_step_sid_player(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add the virtual SID player (one per installation, no hardware)."""
+        await self.async_set_unique_id(SID_PLAYER_UNIQUE_ID)
+        self._abort_if_unique_id_configured()
+        if user_input is not None:
+            return self.async_create_entry(
+                title=user_input.get(CONF_NAME) or DEFAULT_SID_PLAYER_NAME,
+                data={CONF_DEVICE_TYPE: TYPE_SID_PLAYER},
+            )
+        return self.async_show_form(
+            step_id="sid_player",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_NAME, default=DEFAULT_SID_PLAYER_NAME
+                    ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))
+                }
+            ),
+        )
+
+    async def async_step_ultimate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Ask for the device address and verify the device answers."""
         errors: dict[str, str] = {}
 
@@ -140,7 +173,7 @@ class UltimateControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_device_type()
 
         return self.async_show_form(
-            step_id="user",
+            step_id="ultimate",
             data_schema=_schema_with_defaults(
                 STEP_USER_SCHEMA, user_input or {}
             ),
@@ -233,6 +266,8 @@ class UltimateControlOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
+        if self.config_entry.data.get(CONF_DEVICE_TYPE) == TYPE_SID_PLAYER:
+            return self.async_abort(reason="no_options")
         errors: dict[str, str] = {}
 
         if user_input is not None:
