@@ -69,6 +69,8 @@ def _websocket_module(runtime, device_type=None):
     const.CONF_PASSWORD = "password"
     const.CONF_PORT = "port"
     const.CONF_DEVICE_TYPE = "device_type"
+    const.CONF_FAVORITES_FOLDER = "favorites_folder"
+    const.CONF_FAVORITES_COPY = "favorites_copy"
     const.DEFAULT_PORT = 80
     const.SID_CACHE_DIR = "ultimatecontrol"
 
@@ -268,3 +270,94 @@ def test_deck_unmount_reports_a_device_error():
         module.ws_drive_unmount(hass, connection, {"id": 3, "entry_id": "e1", "drive": "b"})
     )
     assert connection.error[0] == "device_error"
+
+
+# ---- favourites settings (gear page of the dashboard) ---------------------
+
+
+class _Entry:
+    def __init__(self, options=None):
+        self.entry_id = "e1"
+        self.options = dict(options or {})
+        self.data = {}
+
+
+class _FakeEntries:
+    def __init__(self, entry):
+        self.entry = entry
+        self.updated = None
+
+    def async_get_entry(self, entry_id):
+        return self.entry
+
+    def async_update_entry(self, entry, options=None, **kwargs):
+        entry.options = dict(options)
+        self.updated = options
+
+
+def _fav_hass(entry, tmp_path):
+    entries = _FakeEntries(entry)
+
+    class _Hass:
+        data = {}
+        config_entries = entries
+        config = types.SimpleNamespace(config_dir=str(tmp_path))
+
+        async def async_add_executor_job(self, func, *args):
+            return func(*args)
+
+    return _Hass()
+
+
+def test_favorites_settings_read_returns_the_stored_options():
+    module = _websocket_module(_runtime(FakeApi()))
+    entry = _Entry({"favorites_folder": "/config/fav", "favorites_copy": "SID/Fav"})
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_favorites_settings(_fav_hass(entry, "."), connection, {"id": 1, "entry_id": "e1"})
+    )
+    assert connection.result == {"folder": "/config/fav", "copy": "SID/Fav"}
+
+
+def test_favorites_settings_save_keeps_other_options_and_skips_the_reload(tmp_path):
+    runtime = _runtime(FakeApi())
+    module = _websocket_module(runtime)
+    entry = _Entry({"scan_interval": 30})
+    hass = _fav_hass(entry, tmp_path)
+    connection = FakeConnection()
+    asyncio.run(
+        module.ws_favorites_settings_save(
+            hass, connection, {"id": 2, "entry_id": "e1", "folder": "", "copy": "/SID/Fav/"}
+        )
+    )
+    assert connection.error is None
+    assert entry.options == {
+        "scan_interval": 30,
+        "favorites_folder": "",
+        "favorites_copy": "SID/Fav",
+    }
+    assert runtime.favorites_copy == "SID/Fav"
+    assert hass.data["ultimatecontrol_skip_reload_e1"] is True
+
+
+def test_favorites_settings_save_refuses_a_missing_folder_and_a_path_escape(tmp_path):
+    module = _websocket_module(_runtime(FakeApi()))
+    entry = _Entry()
+    hass = _fav_hass(entry, tmp_path)
+
+    bad = FakeConnection()
+    asyncio.run(
+        module.ws_favorites_settings_save(
+            hass, bad, {"id": 3, "entry_id": "e1", "folder": str(tmp_path / "nope"), "copy": ""}
+        )
+    )
+    assert bad.error[0] == "invalid"
+
+    escape = FakeConnection()
+    asyncio.run(
+        module.ws_favorites_settings_save(
+            hass, escape, {"id": 4, "entry_id": "e1", "folder": "", "copy": "../outside"}
+        )
+    )
+    assert escape.error[0] == "invalid"
+    assert entry.options == {}

@@ -27,7 +27,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import UltimateApiError, UltimateConnectionError
 from .csdb import FRONT_URL
-from .const import CONF_DEVICE_TYPE, CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN
+from .const import CONF_DEVICE_TYPE, CONF_FAVORITES_COPY, CONF_FAVORITES_FOLDER, CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN
 from .library import SidLibrary, SidLibraryError
 from .device_type import capabilities_for, resolve_device_type
 from .runtime_data import UltimateControlRuntimeData
@@ -207,6 +207,8 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_favorite_remove)
     websocket_api.async_register_command(hass, ws_import)
     websocket_api.async_register_command(hass, ws_host_folders)
+    websocket_api.async_register_command(hass, ws_favorites_settings)
+    websocket_api.async_register_command(hass, ws_favorites_settings_save)
     websocket_api.async_register_command(hass, ws_play)
     websocket_api.async_register_command(hass, ws_image_play)
     websocket_api.async_register_command(hass, ws_machine_reset)
@@ -449,6 +451,73 @@ async def ws_import(
 # Folders a Home Assistant installation usually has, offered first in the
 # import dialog. Only those that exist are returned.
 _IMPORT_ROOTS = ("/config", "/share", "/media", "/ssl", "/backup", "/addons", "/local")
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/favorites_settings", vol.Required("entry_id"): str}
+)
+@websocket_api.async_response
+async def ws_favorites_settings(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Read the favourites settings (gear page of the dashboard)."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    options = entry.options if entry is not None else {}
+    connection.send_result(
+        msg["id"],
+        {
+            "folder": options.get(CONF_FAVORITES_FOLDER) or "",
+            "copy": options.get(CONF_FAVORITES_COPY) or "",
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/favorites_settings_save",
+        vol.Required("entry_id"): str,
+        vol.Optional("folder", default=""): str,
+        vol.Optional("copy", default=""): str,
+    }
+)
+@websocket_api.async_response
+async def ws_favorites_settings_save(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save the favourites settings and apply them without a reload.
+
+    The folder's SID files are copied into the favourites right away; the
+    flat copy folder is used by the next favourite that is added.
+    """
+    runtime = _runtime(hass, msg["entry_id"])
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown device")
+        return
+    folder = (msg.get("folder") or "").strip()
+    flat = (msg.get("copy") or "").strip().strip("/")
+    if ".." in flat.split("/"):
+        connection.send_error(msg["id"], "invalid", "The copy folder must stay inside the library")
+        return
+    if folder and not await hass.async_add_executor_job(Path(folder).expanduser().is_dir):
+        connection.send_error(msg["id"], "invalid", f"{folder} is not a folder on the Home Assistant host")
+        return
+
+    hass.data[f"{DOMAIN}_skip_reload_{entry.entry_id}"] = True
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **dict(entry.options),
+            CONF_FAVORITES_FOLDER: folder,
+            CONF_FAVORITES_COPY: flat,
+        },
+    )
+    runtime.favorites_copy = flat
+    if folder:
+        from . import _async_seed_favorites  # noqa: PLC0415 - avoids an import cycle
+
+        await _async_seed_favorites(hass, runtime.library, folder)
+    connection.send_result(msg["id"], {"folder": folder, "copy": flat})
 
 
 @websocket_api.websocket_command(

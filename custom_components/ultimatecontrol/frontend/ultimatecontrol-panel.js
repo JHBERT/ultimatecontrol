@@ -10,7 +10,7 @@
 
  * aus; als Dashboard-Ressource (Typ: JavaScript-Modul) eintragen:
 
- *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.11.2
+ *   /ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.12.0
 
  *
 
@@ -1126,7 +1126,33 @@ class UltimateControlPanel extends HTMLElement {
     if (this._live) {
       this._hvscStatus(false);
       this._sidflowStatus(false);
+      this._favSettingsLoad();
     }
+  }
+
+  async _favSettingsLoad() {
+    try {
+      this._favSettings = { ...(await this._ws("favorites_settings")), msg: "", error: "", busy: false };
+    } catch (err) {
+      this._favSettings = { folder: "", copy: "", msg: "", error: err.message || String(err), busy: false };
+    }
+    if (this._settingsView) this._render();
+  }
+
+  async _favSettingsSave() {
+    const root = this.shadowRoot;
+    const folder = (root.querySelector("#favFolder") || {}).value || "";
+    const copy = (root.querySelector("#favCopy") || {}).value || "";
+    this._favSettings = { ...(this._favSettings || {}), folder, copy, busy: true, msg: "", error: "" };
+    this._render();
+    try {
+      const res = await this._ws("favorites_settings_save", { folder, copy });
+      this._favSettings = { folder: res.folder, copy: res.copy, busy: false, error: "",
+        msg: res.folder ? "Gespeichert, SID-Dateien aus dem Ordner wurden übernommen." : "Gespeichert." };
+    } catch (err) {
+      this._favSettings = { ...this._favSettings, busy: false, error: err.message || String(err), msg: "" };
+    }
+    this._render();
   }
 
   _settingsClose() {
@@ -1248,6 +1274,26 @@ class UltimateControlPanel extends HTMLElement {
               this._sidflowBusy ? "lädt …" : flow.installed ? "Neu laden" : "SIDFlow-Daten laden"
             }</button>
           </div>
+        </div>
+        <div class="sec">
+          <h3>Favoriten</h3>
+          <div class="line">Ordner auf dem Home-Assistant-Rechner, dessen SID-Dateien beim Speichern in die Favoriten kopiert werden. Leer lassen, wenn du Favoriten nur im Dashboard verwaltest.</div>
+          <div class="pick">
+            <input id="favFolder" placeholder="Favoriten-Ordner, z. B. /config/media/favorites"
+                   value="${this._esc((this._favSettings || {}).folder || "")}">
+          </div>
+          <div class="line">Flache Kopie: Unterordner der Bibliothek, in den jeder neue Favorit zusätzlich ohne Verzeichnisstruktur kopiert wird. Leer = aus.</div>
+          <div class="pick">
+            <input id="favCopy" placeholder="Flache Kopie, z. B. SID/Favoriten"
+                   value="${this._esc((this._favSettings || {}).copy || "")}">
+          </div>
+          <div class="acts">
+            <button id="favSave" class="primary" ${(this._favSettings || {}).busy ? "disabled" : ""}>${
+              (this._favSettings || {}).busy ? "speichert …" : "Speichern"
+            }</button>
+          </div>
+          ${(this._favSettings || {}).msg ? `<div class="msg">${this._esc(this._favSettings.msg)}</div>` : ""}
+          ${(this._favSettings || {}).error ? `<div class="msg err">${this._esc(this._favSettings.error)}</div>` : ""}
         </div>
         <div class="sec">
           <h3>Curator – Auswahl gegen HVSC prüfen</h3>
@@ -3229,6 +3275,8 @@ class UltimateControlPanel extends HTMLElement {
       if (get) get.addEventListener("click", () => this._hvscDownload());
       const flow = root.querySelector("#setSidflowGet");
       if (flow) flow.addEventListener("click", () => this._sidflowDownload());
+      const favSave = root.querySelector("#favSave");
+      if (favSave) favSave.addEventListener("click", () => this._favSettingsSave());
       const run = root.querySelector("#curatorRun");
       if (run) run.addEventListener("click", () => this._curatorScan(false));
       const write = root.querySelector("#curatorWrite");

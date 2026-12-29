@@ -82,9 +82,6 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional(CONF_PASSWORD): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
-        vol.Optional(CONF_FAVORITES_FOLDER): TextSelector(
-            TextSelectorConfig(type=TextSelectorType.TEXT)
-        ),
     }
 )
 
@@ -261,15 +258,12 @@ class UltimateControlOptionsFlow(OptionsFlow):
                     updated[CONF_DEVICE_TYPE] = user_input[CONF_DEVICE_TYPE]
                 if updated != dict(entry.data):
                     self.hass.config_entries.async_update_entry(entry, data=updated)
+                # The favourites settings live in the dashboard (gear page);
+                # keep whatever they stored.
                 return self.async_create_entry(
                     data={
+                        **dict(self.config_entry.options),
                         CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
-                        CONF_FAVORITES_FOLDER: (
-                            user_input.get(CONF_FAVORITES_FOLDER) or ""
-                        ).strip(),
-                        CONF_FAVORITES_COPY: (
-                            user_input.get(CONF_FAVORITES_COPY) or ""
-                        ).strip(),
                     }
                 )
 
@@ -309,14 +303,6 @@ class UltimateControlOptionsFlow(OptionsFlow):
                         mode="dropdown",
                     )
                 ),
-                vol.Optional(
-                    CONF_FAVORITES_FOLDER,
-                    default=self.config_entry.options.get(CONF_FAVORITES_FOLDER, ""),
-                ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
-                vol.Optional(
-                    CONF_FAVORITES_COPY,
-                    default=self.config_entry.options.get(CONF_FAVORITES_COPY, ""),
-                ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
             }
         )
         return self.async_show_form(

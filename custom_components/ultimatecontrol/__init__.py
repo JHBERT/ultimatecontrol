@@ -52,8 +52,8 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.11.2"
-DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.11.2"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.12.0"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.12.0"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
@@ -359,6 +359,10 @@ async def _async_update_listener(
     hass: HomeAssistant, entry: UltimateControlConfigEntry
 ) -> None:
     """Reload the entry when its options change."""
+    # The dashboard saves the favourites settings and applies them live; a
+    # reload would stop the running queue for nothing.
+    if hass.data.pop(f"{DOMAIN}_skip_reload_{entry.entry_id}", False):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

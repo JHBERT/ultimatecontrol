@@ -147,6 +147,8 @@ def _module():
     const.CONF_PASSWORD = "password"
     const.CONF_PORT = "port"
     const.CONF_DEVICE_TYPE = "device_type"
+    const.CONF_FAVORITES_FOLDER = "favorites_folder"
+    const.CONF_FAVORITES_COPY = "favorites_copy"
     const.DEFAULT_PORT = 80
     const.DISK_EXTENSIONS = {".d64", ".d71", ".d81", ".g64", ".g71"}
     const.SID_EXTENSIONS = {".sid"}
