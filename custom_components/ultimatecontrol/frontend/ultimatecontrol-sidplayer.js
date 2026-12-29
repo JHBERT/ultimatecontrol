@@ -16,6 +16,7 @@
  * (dunkles Blau, Cyan/Pink), es stammt nicht von dessen Code oder Bildern.
  */
 
+const SILENT_WAV = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 const DOMAIN = "ultimatecontrol";
 const ENGINE_URL = new URL("ultimatecontrol-sidengine.js", import.meta.url).href;
 const KEY = "ultimatecontrol_sidplayer_state";
@@ -347,10 +348,48 @@ class UltimateControlSidPlayer extends HTMLElement {
     return this._engineMod;
   }
 
-  async _ensureAudio() {
+  // iOS (Safari, Chrome und die HA-App nutzen alle WebKit) erlaubt Ton nur,
+  // wenn der AudioContext SYNCHRON in der Nutzergeste entsperrt wird: ein
+  // resume() nach einem await (Engine laden, Daten holen) zählt nicht mehr.
+  // Dazu kommt der Stummschalter, der Web Audio sonst stumm hält.
+  _unlockAudio() {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch (e) { /* ältere Browser */ }
     if (!this._ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this._ctx = new AC();
+    }
+    const ctx = this._ctx;
+    if (ctx.state !== "running") { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); }
+    // Ein stiller Impuls, damit iOS den Kontext wirklich freigibt.
+    try {
+      const b = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = b; src.connect(ctx.destination); src.start(0);
+    } catch (e) { /* ignore */ }
+    // Ein <audio>-Element in "playback"-Kategorie: damit läuft der Ton auch
+    // bei aktivem Stummschalter des iPhones (Web Audio allein wird stumm).
+    if (!this._keepAlive) {
+      const a = document.createElement("audio");
+      a.setAttribute("playsinline", "");
+      a.loop = true;
+      a.src = SILENT_WAV;
+      a.volume = 0.01;
+      this._keepAlive = a;
+    }
+    const p = this._keepAlive.play();
+    if (p && p.catch) p.catch(() => {});
+    if (!this._unlockHooked) {
+      this._unlockHooked = true;
+      const again = () => { if (this._ctx && this._ctx.state !== "running" && this._playing) this._ctx.resume().catch(() => {}); };
+      ["pointerdown", "touchend", "click"].forEach((ev) => document.addEventListener(ev, again, { passive: true }));
+    }
+  }
+
+  async _ensureAudio() {
+    this._unlockAudio();
+    if (!this._engine) {
       const mod = await this._loadEngine();
       this._engine = mod.createSidEngine(this._ctx.sampleRate);
       this._gain = this._ctx.createGain();
@@ -368,13 +407,14 @@ class UltimateControlSidPlayer extends HTMLElement {
       };
       this._node.connect(this._gain);
     }
-    if (this._ctx.state === "suspended") await this._ctx.resume();
+    if (this._ctx.state !== "running") await this._ctx.resume();
   }
 
   _teardownAudio() {
     this._playing = false;
     try { this._node && this._node.disconnect(); } catch (e) { /* ignore */ }
     try { this._ctx && this._ctx.close(); } catch (e) { /* ignore */ }
+    try { this._keepAlive && this._keepAlive.pause(); } catch (e) { /* ignore */ }
     this._node = this._ctx = this._gain = this._engine = null;
   }
 

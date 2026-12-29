@@ -163,3 +163,15 @@ def test_the_volume_steps_map_between_the_mixer_and_a_level():
     assert ns["_step_to_level"](values, " 0 dB") == 1.0
     assert ns["_step_to_level"](values, "OFF") == 0.0
     assert ns["_step_to_level"](values, "+6 dB") == 1.0
+
+
+def test_the_card_unlocks_audio_inside_the_tap_for_ios():
+    card = (_PKG / "frontend" / "ultimatecontrol-sidplayer.js").read_text(encoding="utf-8")
+    start = card.index("async _ensureAudio()")
+    body = card[start : card.index("\n  }\n", start)]
+    # the first thing, before any await, is the synchronous unlock
+    assert body.index("this._unlockAudio()") < body.index("await")
+    unlock = card[card.index("_unlockAudio() {") : start]
+    assert "audioSession" in unlock                  # iOS 17: play although the mute switch is on
+    assert "createBufferSource" in unlock            # silent pulse that frees the context
+    assert "resume()" in unlock and "_keepAlive" in unlock

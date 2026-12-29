@@ -55,9 +55,9 @@ CONF_FOLDER = "folder"
 CONF_SUBFOLDER = "subfolder"
 
 # The dashboard card; served as a module so a dashboard needs no file copy.
-PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.15.0"
-DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.15.0"
-PLAYER_URL = "/ultimatecontrol_panel/ultimatecontrol-sidplayer.js?version=1.15.0"
+PANEL_URL = "/ultimatecontrol_panel/ultimatecontrol-panel.js?version=1.15.1"
+DECK_URL = "/ultimatecontrol_panel/ultimatecontrol-deck.js?version=1.15.1"
+PLAYER_URL = "/ultimatecontrol_panel/ultimatecontrol-sidplayer.js?version=1.15.1"
 
 # Optional file name of the HVSC song length database inside the cache folder.
 # The raw ``Songlengths.md5`` is parsed, the JSON file (built with
