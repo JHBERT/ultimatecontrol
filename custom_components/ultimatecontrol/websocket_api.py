@@ -95,6 +95,18 @@ def _device_registry(hass: HomeAssistant) -> Any:
         return None
 
 
+def _media_player_entity(hass: HomeAssistant, entry_id: str) -> str | None:
+    """Return the entity id of a device's media player, if it exists."""
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        return er.async_get(hass).async_get_entity_id(
+            "media_player", DOMAIN, f"{entry_id}_media_player"
+        )
+    except Exception:  # pragma: no cover - only outside a real Home Assistant
+        return None
+
+
 def _device_name(registry: Any, entry_id: str) -> str:
     """Return the name the user gave the device, empty when there is none."""
     if registry is None:
@@ -146,6 +158,9 @@ async def ws_devices(
                 "name": _device_name(registry, entry.entry_id),
                 "host": entry.data.get(CONF_HOST),
                 "unique_id": entry.unique_id,
+                # The media player entity the cards call for play, pause,
+                # next ...; None until the entity is registered.
+                "entity_id": _media_player_entity(hass, entry.entry_id),
                 "info": (runtime.info if runtime is not None else {}) or {},
                 "device_type": device_type,
                 "capabilities": capabilities_for(device_type),

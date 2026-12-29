@@ -968,6 +968,19 @@ class UltimateControlPanel extends HTMLElement {
 
 
 
+  // Transport über die media_player-Entität des Geräts (dieselbe, die auch
+  // Fernbedienungen und Automationen benutzen); ohne Entität der alte Befehl.
+  async _transport(action) {
+    const dev = (this._devices || []).find((d) => d.entry_id === this._entryId);
+    const service = { next: "media_next_track", previous: "media_previous_track",
+      stop: "media_stop", pause: "media_pause", resume: "media_play" }[action];
+    if (dev && dev.entity_id && service) {
+      await this._hass.callService("media_player", service, {}, { entity_id: dev.entity_id });
+      return;
+    }
+    await this._ws("queue_action", { action });
+  }
+
   async _queueAction(action) {
 
     if (this._queueBusy) return;
@@ -980,7 +993,8 @@ class UltimateControlPanel extends HTMLElement {
 
     try {
 
-      this._queue = await this._ws("queue_action", { action });
+      await this._transport(action);
+      this._queue = await this._ws("queue_status", {});
 
       if (action === "next" || action === "previous" || action === "resume") {
 

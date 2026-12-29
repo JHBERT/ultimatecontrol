@@ -72,3 +72,21 @@ def test_the_card_subscribes_and_reports():
     assert "player_subscribe" in card and "player_report" in card
     for command in ("play", "pause", "stop", "next", "previous", "volume", "shuffle", "repeat"):
         assert f'case "{command}"' in card
+
+
+def test_the_cards_send_transport_through_the_entity():
+    for name in ("ultimatecontrol-panel.js", "ultimatecontrol-deck.js"):
+        card = (_PKG / "frontend" / name).read_text(encoding="utf-8")
+        assert "async _transport(action)" in card
+        for service in ("media_next_track", "media_previous_track", "media_stop", "media_pause", "media_play"):
+            assert service in card
+        # without an entity the old command still works
+        assert 'this._ws("queue_action", { action })' in card
+    deck = (_PKG / "frontend" / "ultimatecontrol-deck.js").read_text(encoding="utf-8")
+    assert 'if (type === "queue_action") await this._transport(payload.action)' in deck
+
+
+def test_the_device_list_names_the_media_player_entity():
+    source = (_PKG / "websocket_api.py").read_text(encoding="utf-8")
+    assert '"entity_id": _media_player_entity(hass, entry.entry_id)' in source
+    assert 'f"{entry_id}_media_player"' in source

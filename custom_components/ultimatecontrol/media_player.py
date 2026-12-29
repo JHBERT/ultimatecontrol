@@ -337,9 +337,16 @@ class UltimateMediaPlayer(MediaPlayerEntity):
 
     async def async_media_play(self) -> None:
         """Resume a paused machine, or replay the last SID."""
-        if self._attr_state == MediaPlayerState.PAUSED:
+        queue = getattr(self._runtime, "queue", None)
+        queue_idle = (
+            queue is not None
+            and queue.current is not None
+            and not queue.state.playing
+        )
+        # After a restart the entity does not know it was paused, but a queue
+        # that stands still on a tune is exactly what "resume" continues.
+        if self._attr_state == MediaPlayerState.PAUSED or queue_idle:
             await self._async_call(self._runtime.api.async_resume())
-            queue = getattr(self._runtime, "queue", None)
             if queue is not None and queue.state.items and queue.current is not None:
                 # Same as the dashboard: continue the queue from this tune.
                 await self._async_call(queue.start())
