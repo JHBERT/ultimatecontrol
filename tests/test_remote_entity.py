@@ -175,3 +175,13 @@ def test_the_card_unlocks_audio_inside_the_tap_for_ios():
     assert "audioSession" in unlock                  # iOS 17: play although the mute switch is on
     assert "createBufferSource" in unlock            # silent pulse that frees the context
     assert "resume()" in unlock and "_keepAlive" in unlock
+
+
+def test_a_tune_played_straight_from_the_card_wakes_the_entity():
+    media = (_PKG / "media_player.py").read_text(encoding="utf-8")
+    ws_src = (_PKG / "websocket_api.py").read_text(encoding="utf-8")
+    # The play command tells the entity, and the entity picks the tune up
+    # even though no queue item belongs to it.
+    assert 'runtime.last_played["direct"] = True' in ws_src
+    assert 'played.get("direct")' in media
+    assert "self._set_state(MediaPlayerState.PLAYING, played[\"path\"])" in media

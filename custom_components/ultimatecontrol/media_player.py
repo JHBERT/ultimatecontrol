@@ -369,6 +369,23 @@ class UltimateMediaPlayer(MediaPlayerEntity):
         """Take over state and title when the queue plays or advances."""
         queue = getattr(self._runtime, "queue", None)
         item = queue.current if queue is not None else None
+        played = getattr(self._runtime, "last_played", None) or {}
+        if (
+            played.get("direct")
+            and not (queue is not None and queue.state.playing)
+            and played.get("path")
+        ):
+            # A tune started straight from the card, outside the queue.
+            played.pop("direct", None)
+            self._cancel_stop_timer()
+            length = played.get("song_length") or played.get("length")
+            self._current_path = played["path"]
+            self._current_song = played.get("song")
+            self._attr_media_content_type = MediaType.MUSIC
+            self._attr_media_duration = int(length) if length else None
+            self._set_state(MediaPlayerState.PLAYING, played["path"])
+            self._schedule_stop(self._attr_media_duration)
+            return
         if item is not None and queue.state.playing:
             self._cancel_stop_timer()
             self._current_path = item.path

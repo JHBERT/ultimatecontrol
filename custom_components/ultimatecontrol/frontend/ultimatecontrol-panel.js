@@ -3755,7 +3755,7 @@ class UltimateControlPanel extends HTMLElement {
                          background:transparent; color: var(--primary-text-color,#eee); }
         .nowlist { border:1px solid var(--divider-color,#444); border-radius:10px;
                    padding:8px; margin-bottom:10px; }
-        .nowlist .list { max-height:200px; }
+        .nowlist .list { max-height:200px; position:relative; }
         ${retroCss(this._config)}</style>
         <ha-card>
           <div class="head">
@@ -3845,6 +3845,27 @@ class UltimateControlPanel extends HTMLElement {
         });
       const nowSave = root.querySelector("#nowSave");
       if (nowSave) nowSave.addEventListener("click", () => this._saveNow());
+      // Die laufende Playlist: der letzte Titel bleibt oben sichtbar, darunter
+      // der laufende und die folgenden. Wer selbst scrollt, behält seine
+      // Position, bis der Titel wechselt.
+      const nowList = root.querySelector("#nowList");
+      if (nowList) {
+        const cur = nowList.querySelector("[data-plcur]");
+        const idx = this._queue ? this._queue.index : -1;
+        const changed = this._nowShownIndex !== idx || this._nowShownCount !== (this._queue.items || []).length;
+        if (cur && changed) {
+          const before = cur.previousElementSibling;
+          nowList.scrollTop = Math.max(0, cur.offsetTop - (before ? before.offsetHeight : 0));
+        } else if (this._nowScroll != null) {
+          nowList.scrollTop = this._nowScroll;
+        }
+        this._nowShownIndex = idx;
+        this._nowShownCount = (this._queue.items || []).length;
+        this._nowScroll = nowList.scrollTop;
+        nowList.addEventListener("scroll", () => {
+          this._nowScroll = nowList.scrollTop;
+        });
+      }
       const nowPrev = root.querySelector("#nowPrev");
       if (nowPrev) nowPrev.addEventListener("click", () => this._queueAction("previous"));
       const nowNext = root.querySelector("#nowNext");

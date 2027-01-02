@@ -1174,6 +1174,10 @@ async def ws_play(
         return
 
     runtime.last_played["song_length"] = length
+    # A tune played straight from the card is no queue item: tell the entity
+    # anyway, or it stays idle (and HA hides next/previous while idle).
+    runtime.last_played["direct"] = True
+    notify_queue(runtime)
     connection.send_result(msg["id"], runtime.last_played)
 
 
